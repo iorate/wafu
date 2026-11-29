@@ -358,9 +358,9 @@ impl Runtime {
                     error,
                 });
             }
-            Effect::Clipboard(text) => {
+            Effect::Clipboard { text, about } => {
                 let error = io_error(set_clipboard(&mut lock(&self.clipboard), &text));
-                (self.on_event)(IoEvent::ClipboardSet { text, error });
+                (self.on_event)(IoEvent::ClipboardSet { about, error });
             }
             Effect::ClipboardFiles(paths) => {
                 let error = io_error(set_clipboard_files(&mut lock(&self.clipboard), &paths));

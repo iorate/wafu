@@ -9,8 +9,8 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::SystemTime;
 
 use wafu_core::{
-    ArchiveEntries, ArchiveFormat, ArchivePath, IoError, Location, OperationEvent, OperationSpec,
-    OuterArchive, Passwords, Reply,
+    ArchiveEntries, ArchiveFormat, ArchivePath, EntryFate, IoError, Location, OperationEvent,
+    OperationSpec, OuterArchive, Passwords, Reply,
 };
 
 use super::{
@@ -104,6 +104,7 @@ impl Worker<'_> {
             root.to_path_buf()
         };
         let mut extraction = open(self, &dest)?;
+        extraction.prefix = format!("{}:/", name.to_string_lossy());
         if into_dir {
             ensure_dir(
                 shown,
@@ -114,12 +115,14 @@ impl Worker<'_> {
             )
             .map_err(Stop::fatal)?;
         }
+        self.item = index;
+        let changed = self.changed;
         let all: Vec<usize> = (0..extraction.reader.entries().len()).collect();
         let extracted = self.extract_indices(&mut extraction, &all, 0);
-        let unlinked = self.finish_extraction(extraction, extracted.is_err());
-        if extracted? && unlinked.is_empty() {
-            (self.report)(OperationEvent::ItemDone { index });
-        }
+        let links = self.finish_extraction(extraction, extracted.is_err());
+        let complete = matches!(extracted, Ok(true)) && links.iter().all(|&(_, made)| made);
+        self.item_left(index, complete, changed);
+        extracted?;
         Ok(())
     }
 
@@ -160,29 +163,40 @@ impl Worker<'_> {
             components.push(missing.clone());
             return Err(failure(&shown(&extraction.root, &components), NOT_FOUND));
         }
+        let mut remaining = vec![0_usize; entries.names.len()];
+        for item in owners.iter().flatten() {
+            remaining[*item] += 1;
+        }
         // In archive order, since a tar is read front to back and going back
         // reads it again from the start.
         let mut complete = vec![true; entries.names.len()];
+        let mut changed = vec![false; entries.names.len()];
         let extracted = owners.iter().enumerate().try_for_each(|(index, item)| {
             if let Some(item) = *item {
-                complete[item] &= self.extract_one(&mut extraction, index, prefix.len())?;
+                self.item = item;
+                let before = self.changed;
+                let step = self.extract_one(&mut extraction, index, prefix.len());
+                changed[item] |= self.changed > before;
+                complete[item] &= step?;
+                remaining[item] -= 1;
             }
             Ok(())
         });
-        let unlinked = self.finish_extraction(extraction, extracted.is_err());
-        extracted?;
-        for index in unlinked {
-            if let Some(item) = owners[index] {
-                complete[item] = false;
-            }
+        for (item, made) in self.finish_extraction(extraction, extracted.is_err()) {
+            changed[item] |= made;
+            complete[item] &= made;
         }
         // Reported once the links are made, so that an item whose link could
         // not be made keeps its mark.
         for (index, name) in entries.names.iter().enumerate() {
-            if complete[items[name.as_str()]] {
+            let item = items[name.as_str()];
+            if complete[item] && remaining[item] == 0 {
                 (self.report)(OperationEvent::ItemDone { index });
+            } else if changed[item] {
+                (self.report)(OperationEvent::ItemPartly { index });
             }
         }
+        extracted?;
         Ok(())
     }
 
@@ -215,6 +229,10 @@ impl Worker<'_> {
         let Some(out) = self.clear_destination(first, &out, None, paths)? else {
             return Ok(());
         };
+        (self.report)(OperationEvent::Output {
+            path: out.path.clone(),
+            replace: out.replace,
+        });
         write_replacing(&out, &out.path, |path| {
             let file = File::create(path).map_err(fail(&out.path))?;
             let mut writer = create_archive(file, output.format, output.password.as_deref())
@@ -301,8 +319,9 @@ impl Worker<'_> {
     // An entry that cannot be written is skipped, and the rest go on.
     fn extract_one(&mut self, extraction: &mut Extraction, index: usize, skip: usize) -> Step {
         match self.write_one(extraction, index, skip) {
-            Err(Stop::Entry { path, error }) => {
-                self.skip_entry(path, &error);
+            Err(Stop::Entry { error, .. }) => {
+                let path = extraction.relative(index, skip);
+                self.skip_entry(self.item, path, &extraction.dest, &error);
                 Ok(false)
             }
             result => result,
@@ -378,7 +397,7 @@ impl Worker<'_> {
                     extraction.mark.as_deref(),
                     &mut extraction.created,
                 )?;
-                let Some(dst) = self.clear_destination(&shown, &dst, None, &[])? else {
+                let Some(dst) = self.clear_entry(extraction, index, skip, &shown, &dst)? else {
                     return Ok(false);
                 };
                 write_replacing(&dst, &shown, |path| {
@@ -389,6 +408,8 @@ impl Worker<'_> {
                     set_entry_metadata(path, &entry, extraction.umask);
                     Ok(())
                 })?;
+                self.changed += 1;
+                self.conflict_settled(extraction, index, skip, &dst);
                 // Kept even if a later entry replaces the file (`A`, then `a`
                 // where case is ignored), so a hard link to the first copies
                 // the second: too rare to track file identities for.
@@ -417,11 +438,11 @@ impl Worker<'_> {
                     extraction.mark.as_deref(),
                     &mut extraction.created,
                 )?;
-                let Some(dst) = self.clear_destination(&shown, &dst, None, &[])? else {
+                let Some(dst) = self.clear_entry(extraction, index, skip, &shown, &dst)? else {
                     return Ok(false);
                 };
                 // Counted once the link is made.
-                extraction.links.push((dst, target, index, shown));
+                extraction.defer_link(dst, target, self.item, index, skip);
                 return Ok(true);
             }
         }
@@ -429,46 +450,74 @@ impl Worker<'_> {
         Ok(true)
     }
 
-    fn skip_entry(&mut self, path: PathBuf, error: &io::Error) {
-        self.skipped += 1;
-        (self.report)(OperationEvent::Skipped {
-            path,
-            error: IoError::new(error.to_string()),
-        });
+    fn clear_entry(
+        &mut self,
+        extraction: &Extraction,
+        index: usize,
+        skip: usize,
+        shown: &Path,
+        dst: &Path,
+    ) -> Result<Option<Destination>, Stop> {
+        let cleared = self.clear_destination(shown, dst, None, &[])?;
+        if cleared.is_none() {
+            let path = extraction.relative(index, skip);
+            self.report_entry(self.item, path, &extraction.dest, EntryFate::Skipped);
+        }
+        Ok(cleared)
     }
 
-    // Returns the entries whose links could not be made. None is made when the
-    // extraction stopped early, so that the files they were to replace stay.
-    fn finish_extraction(&mut self, extraction: Extraction, stopped: bool) -> Vec<usize> {
-        let mut unlinked = Vec::new();
-        let links = if stopped {
-            Vec::new()
-        } else {
-            extraction.links
-        };
-        for (dst, target, index, shown) in links {
+    fn conflict_settled(
+        &self,
+        extraction: &Extraction,
+        index: usize,
+        skip: usize,
+        written: &Destination,
+    ) {
+        let path = extraction.relative(index, skip);
+        self.report_written(self.item, path, &extraction.dest, written);
+    }
+
+    fn skip_entry(&mut self, item: usize, path: PathBuf, dest: &Path, error: &io::Error) {
+        self.skipped += 1;
+        let fate = EntryFate::Unwritable(IoError::new(error.to_string()));
+        self.report_entry(item, path, dest, fate);
+    }
+
+    // Returns the source of each link and whether the link was made. None is
+    // made when the extraction stopped early, so that the files they were to
+    // replace stay.
+    fn finish_extraction(&mut self, extraction: Extraction, stopped: bool) -> Vec<(usize, bool)> {
+        let mut results = Vec::new();
+        for link in extraction.links {
+            if stopped {
+                results.push((link.item, false));
+                continue;
+            }
+            let dst = &link.dst;
             let made = if dst.replace {
-                temp_beside(&dst.path, |path| make_link(&target, path)).and_then(|temp| {
+                temp_beside(&dst.path, |path| make_link(&link.target, path)).and_then(|temp| {
                     replace(&temp, &dst.path).inspect_err(|_| {
                         let _ = remove_file(&temp);
                     })
                 })
             } else {
-                make_link(&target, &dst.path)
+                make_link(&link.target, &dst.path)
             };
+            results.push((link.item, made.is_ok()));
             match made {
-                Ok(()) => self.done += 1,
-                Err(error) => {
-                    self.skip_entry(shown, &error);
-                    unlinked.push(index);
+                Ok(()) => {
+                    self.done += 1;
+                    self.changed += 1;
+                    self.report_written(link.item, link.path, &extraction.dest, dst);
                 }
+                Err(error) => self.skip_entry(link.item, link.path, &extraction.dest, &error),
             }
         }
         // Children were written after their directories, so deeper first.
         for (dir, entry) in extraction.dirs.iter().rev() {
             set_entry_metadata(dir, entry, extraction.umask);
         }
-        unlinked
+        results
     }
 
     // Makes sure the entry can be opened, asking for a password as long as
@@ -658,9 +707,11 @@ struct Extraction {
     // a nested archive is read from a temporary file.
     mark: Option<Vec<u8>>,
     dest: PathBuf,
+    // What the paths of entries reported start with: the archive's name,
+    // when the archive is unpacked whole.
+    prefix: String,
     make_links: bool,
-    // The link, its target, the entry's index, and its path as shown.
-    links: Vec<(Destination, String, usize, PathBuf)>,
+    links: Vec<PendingLink>,
     dirs: Vec<(PathBuf, ArchiveEntry)>,
     created: HashSet<PathBuf>,
     written: HashMap<usize, PathBuf>,
@@ -696,6 +747,7 @@ impl Extraction {
             password,
             mark,
             dest: dest.to_path_buf(),
+            prefix: String::new(),
             make_links: true,
             links: Vec::new(),
             dirs: Vec::new(),
@@ -704,6 +756,36 @@ impl Extraction {
             umask: read_umask(),
         }
     }
+
+    fn defer_link(
+        &mut self,
+        dst: Destination,
+        target: String,
+        item: usize,
+        index: usize,
+        skip: usize,
+    ) {
+        let path = self.relative(index, skip);
+        self.links.push(PendingLink {
+            dst,
+            target,
+            item,
+            path,
+        });
+    }
+
+    fn relative(&self, index: usize, skip: usize) -> PathBuf {
+        let components = &self.reader.entries()[index].components;
+        let rest = components.get(skip..).unwrap_or_default().join("/");
+        PathBuf::from(format!("{}{rest}", self.prefix))
+    }
+}
+
+struct PendingLink {
+    dst: Destination,
+    target: String,
+    item: usize,
+    path: PathBuf,
 }
 
 fn innermost_root(base: &Path, path: &ArchivePath) -> Location {
@@ -1132,16 +1214,7 @@ mod tests {
             }
         };
         let nested = NestedArchives::default();
-        let mut worker = Worker {
-            owner_window: None,
-            nested: &nested,
-            replies: &replies,
-            report: &report,
-            policy: None,
-            done: 0,
-            skipped: 0,
-            last_progress: None,
-        };
+        let mut worker = Worker::new(None, &nested, &replies, &report);
 
         let outcome = worker.run(&spec);
 
@@ -1569,6 +1642,123 @@ mod tests {
         assert_eq!(fs::read(dest.join("c.txt")).unwrap(), b"old");
         assert_eq!(fs::read(dest.join("c2.txt")).unwrap(), b"new");
         assert_eq!(done_indices(&events), [0, 2]);
+        assert_eq!(
+            entry_fates(&events),
+            [
+                (0, PathBuf::from("a.txt"), dest.clone(), EntryFate::Replaced),
+                (1, PathBuf::from("b.txt"), dest.clone(), EntryFate::Skipped),
+                (
+                    2,
+                    PathBuf::from("c.txt"),
+                    dest.clone(),
+                    EntryFate::Renamed("c2.txt".into())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn entries_of_an_archive_unpacked_into_its_directory_are_reported_from_the_archive() {
+        let dir = TempDir::new().unwrap();
+        let archive = dir.path().join("a.zip");
+        let dest = dir.path().join("out");
+        fs::create_dir_all(dest.join("a").join("d")).unwrap();
+        fs::write(dest.join("a").join("d").join("x.txt"), b"old").unwrap();
+        write_zip(&archive, None, |writer| {
+            for name in ["d/x.txt", "y.txt"] {
+                writer
+                    .add_file(name, 3, None, None, &mut &b"new"[..])
+                    .unwrap();
+            }
+        });
+
+        let (_, _, events) = run(
+            &extract_into_dirs(std::slice::from_ref(&archive), &dest),
+            [Reply::Skip { all: false }],
+        );
+
+        assert_eq!(
+            entry_fates(&events),
+            [(
+                0,
+                PathBuf::from("a.zip:/d/x.txt"),
+                dest.join("a"),
+                EntryFate::Skipped
+            )]
+        );
+        assert!(events.contains(&OperationEvent::ItemPartly { index: 0 }));
+        assert_eq!(done_indices(&events), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn an_archive_with_nothing_written_is_not_partly_extracted() {
+        let dir = TempDir::new().unwrap();
+        let archive = dir.path().join("a.zip");
+        let dest = dir.path().join("out");
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("x.txt"), b"old").unwrap();
+        write_zip(&archive, None, |writer| {
+            writer.add_dir("d", None, None).unwrap();
+            writer
+                .add_file("x.txt", 3, None, None, &mut &b"new"[..])
+                .unwrap();
+        });
+
+        let (_, _, events) = run(
+            &extract(std::slice::from_ref(&archive), &dest),
+            [Reply::Skip { all: false }],
+        );
+
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, OperationEvent::ItemPartly { .. }))
+        );
+    }
+
+    #[test]
+    fn items_copied_from_an_archive_before_a_cancellation_are_done() {
+        let dir = TempDir::new().unwrap();
+        let archive = dir.path().join("a.zip");
+        let dest = dir.path().join("out");
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("b.txt"), b"old").unwrap();
+        write_zip(&archive, None, |writer| {
+            for name in ["a.txt", "b.txt"] {
+                writer
+                    .add_file(name, 3, None, None, &mut &b"new"[..])
+                    .unwrap();
+            }
+        });
+
+        let (outcome, _, events) = run(
+            &copy_entries(&archive, &[], &["a.txt", "b.txt"], &dest),
+            [Reply::Cancel],
+        );
+
+        assert_eq!(outcome, Outcome::Cancelled);
+        assert_eq!(done_indices(&events), [0]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_made_link_that_replaced_a_file_is_reported_as_replaced() {
+        let dir = TempDir::new().unwrap();
+        let archive = dir.path().join("a.zip");
+        let dest = dir.path().join("out");
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("l"), b"old").unwrap();
+        write_zip_with_link(&archive, &mut &b"target"[..]);
+
+        let (_, _, events) = run(
+            &copy_entries(&archive, &[], &["l"], &dest),
+            [Reply::Overwrite { all: false }],
+        );
+
+        assert_eq!(
+            entry_fates(&events),
+            [(0, PathBuf::from("l"), dest.clone(), EntryFate::Replaced)]
+        );
     }
 
     #[test]
@@ -1644,7 +1834,11 @@ mod tests {
         let skipped: Vec<(PathBuf, String)> = events
             .iter()
             .filter_map(|event| match event {
-                OperationEvent::Skipped { path, error } => Some((path.clone(), error.to_string())),
+                OperationEvent::Entry {
+                    path,
+                    fate: EntryFate::Unwritable(error),
+                    ..
+                } => Some((path.clone(), error.to_string())),
                 _ => None,
             })
             .collect();
@@ -2238,16 +2432,7 @@ mod tests {
         let (sender, replies) = mpsc::channel();
         sender.send(Reply::Cancel).unwrap();
         let store = NestedArchives::default();
-        let worker = Worker {
-            owner_window: None,
-            nested: &store,
-            replies: &replies,
-            report: &|_| {},
-            policy: None,
-            done: 0,
-            skipped: 0,
-            last_progress: None,
-        };
+        let worker = Worker::new(None, &store, &replies, &|_| {});
 
         let result = worker.open_entries(&entries, dir.path());
 
@@ -2608,6 +2793,39 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_compression_reports_where_it_writes_once_a_conflict_is_answered() {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"a").unwrap();
+        let dest = dir.path().join("out");
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("a.zip"), b"old").unwrap();
+        let output = |replies: Vec<Reply>| {
+            let (_, _, events) = run(
+                &compress(std::slice::from_ref(&src), &dest, "a.zip", None),
+                replies,
+            );
+            events
+                .into_iter()
+                .filter_map(|event| match event {
+                    OperationEvent::Output { path, replace } => Some((path, replace)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(output(vec![Reply::Skip { all: false }]), []);
+        assert_eq!(
+            output(vec![Reply::Rename("b.zip".into())]),
+            [(dest.join("b.zip"), false)]
+        );
+        assert_eq!(
+            output(vec![Reply::Overwrite { all: false }]),
+            [(dest.join("a.zip"), true)]
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_output_inside_the_source_through_a_link_is_an_error() {
@@ -2963,16 +3181,7 @@ mod tests {
             events.lock().unwrap().push(event);
         };
         let nested = NestedArchives::default();
-        let mut worker = Worker {
-            owner_window: None,
-            nested: &nested,
-            replies: &replies,
-            report: &report,
-            policy: None,
-            done: 0,
-            skipped: 0,
-            last_progress: None,
-        };
+        let mut worker = Worker::new(None, &nested, &replies, &report);
         let outcome = worker.run(spec);
         let done = worker.done;
         (outcome, done, events.into_inner().unwrap())
@@ -3020,11 +3229,29 @@ mod tests {
             .collect()
     }
 
+    fn entry_fates(events: &[OperationEvent]) -> Vec<(usize, PathBuf, PathBuf, EntryFate)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                OperationEvent::Entry {
+                    item,
+                    path,
+                    dest,
+                    fate,
+                } => Some((*item, path.clone(), dest.clone(), fate.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn skipped_errors(events: &[OperationEvent]) -> Vec<String> {
         events
             .iter()
             .filter_map(|event| match event {
-                OperationEvent::Skipped { error, .. } => Some(error.to_string()),
+                OperationEvent::Entry {
+                    fate: EntryFate::Unwritable(error),
+                    ..
+                } => Some(error.to_string()),
                 _ => None,
             })
             .collect()

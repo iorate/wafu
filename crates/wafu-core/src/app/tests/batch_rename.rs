@@ -6,7 +6,7 @@ use crate::error::IoError;
 use crate::location::Location;
 use crate::operation::{OperationEvent, OperationKind, OperationSpec, Outcome, Renames, Sources};
 use crate::popup::Popup;
-use crate::test_support::{Harness, LEFT, RIGHT, dir, file, path};
+use crate::test_support::{Harness, LEFT, RIGHT, dir, file, path, shown_place};
 use crate::view::InputField;
 
 #[test]
@@ -231,30 +231,19 @@ fn a_renamed_item_loses_its_mark_by_its_old_name() {
 }
 
 #[test]
-fn a_finished_batch_rename_counts_the_items_renamed() {
+fn a_finished_batch_rename_lists_the_items_renamed() {
     let mut harness = renaming();
+    harness.operation(OperationEvent::ItemDone { index: 0 });
+    harness.operation(OperationEvent::ItemDone { index: 1 });
 
     harness.finish(Outcome::Completed { skipped: 0 });
 
     assert_eq!(
-        harness.log().last().map(String::as_str),
-        Some("Renamed 2 items")
-    );
-}
-
-#[test]
-fn a_batch_rename_of_one_item_logs_both_names() {
-    let mut harness = marked(&["a1", "b"], &["a1", "b"]);
-    harness.press("Shift+R");
-    harness.edit("1");
-    harness.edit_field(1, "2");
-    harness.press("Enter");
-
-    harness.finish(Outcome::Completed { skipped: 0 });
-
-    assert_eq!(
-        harness.log().last().map(String::as_str),
-        Some("Renamed a1 to a2")
+        harness.log().last().cloned(),
+        Some(format!(
+            "Renamed 2 items (a1 \u{2192} a2, c1 \u{2192} c2) in {}",
+            shown_place(LEFT)
+        ))
     );
 }
 

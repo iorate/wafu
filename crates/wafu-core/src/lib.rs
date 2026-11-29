@@ -36,8 +36,9 @@ mod text;
 mod view;
 
 pub use app::{
-    App, Change, ColorScheme, ConfigContent, ConfigFile, ConfigSource, Effect, IoEvent, MenuAnchor,
-    MouseInput, Msg, Os, PreviewSource, ReadError, Resolved, Side, SpawnKind, SpawnName, Start,
+    App, Change, ClipboardText, ColorScheme, ConfigContent, ConfigFile, ConfigSource, Effect,
+    IoEvent, MenuAnchor, MouseInput, Msg, Os, PreviewSource, ReadError, Resolved, Side, SpawnKind,
+    SpawnName, Start,
 };
 pub use command::Command;
 pub use commands_doc::commands_doc;
@@ -53,8 +54,8 @@ pub use filter::Filter;
 pub use key::KeyInput;
 pub use location::{ArchiveFormat, ArchivePath, Location, OuterArchive, Passwords};
 pub use operation::{
-    ArchiveEntries, ArchiveOutput, FindQuery, OperationEvent, OperationKind, OperationSpec,
-    Outcome, Renames, Reply, Sources,
+    ArchiveEntries, ArchiveOutput, EntryFate, FindQuery, OperationEvent, OperationKind,
+    OperationSpec, Outcome, Renames, Reply, Sources,
 };
 pub use pane::{DrivePurpose, RequestId};
 pub use preview::{Document, DocumentMode, ImageData, Line};

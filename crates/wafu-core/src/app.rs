@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use encoding_rs::Encoding;
@@ -268,8 +268,11 @@ pub enum Effect {
     Mkdir(PathBuf),
     /// Creates an empty file; an existing one is an error.
     CreateFile(PathBuf),
-    /// Puts text on the clipboard.
-    Clipboard(String),
+    /// Puts text on the clipboard. `about` comes back with the answer.
+    Clipboard {
+        text: String,
+        about: ClipboardText,
+    },
     /// Puts the paths on the clipboard as a list of files.
     ClipboardFiles(Vec<PathBuf>),
     /// Reads the list of files on the clipboard, to paste into `dest`; it
@@ -294,6 +297,20 @@ pub enum Effect {
         dir: PathBuf,
         request: RequestId,
     },
+}
+
+/// What text [`Effect::Clipboard`] puts on the clipboard, for the log line
+/// once it is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipboardText {
+    /// The full paths of entries of `location`, or their names.
+    Entries {
+        location: Location,
+        names: Vec<OsString>,
+        paths: bool,
+    },
+    /// The whole log.
+    Log,
 }
 
 /// Where a context menu opens.
@@ -456,7 +473,7 @@ pub enum IoEvent {
         error: Option<IoError>,
     },
     ClipboardSet {
-        text: String,
+        about: ClipboardText,
         error: Option<IoError>,
     },
     ClipboardFilesSet {
@@ -898,7 +915,10 @@ impl App {
     fn log_copy(&self, effects: &mut Vec<Effect>) {
         let lines = self.log.lines();
         if !lines.is_empty() {
-            effects.push(Effect::Clipboard(lines.join("\n")));
+            effects.push(Effect::Clipboard {
+                text: lines.join("\n"),
+                about: ClipboardText::Log,
+            });
         }
     }
 
@@ -945,17 +965,12 @@ impl App {
             IoEvent::Changed { change, error } => {
                 self.changed(change, error, effects);
             }
-            IoEvent::ClipboardSet { text, error } => {
+            IoEvent::ClipboardSet { about, error } => {
                 if let Some(source) = error {
                     self.log
                         .push(AppError::ClipboardFailed { source }.to_string());
                 } else {
-                    let lines = text.lines().count();
-                    self.log.push(if lines == 1 {
-                        format!("Copied to clipboard: {text}")
-                    } else {
-                        format!("Copied {lines} lines to clipboard")
-                    });
+                    self.log.push(clipboard_line(&about));
                 }
             }
             IoEvent::ClipboardFilesSet { paths, error } => {
@@ -963,12 +978,19 @@ impl App {
                     self.log
                         .push(AppError::ClipboardFailed { source }.to_string());
                 } else {
-                    let names: Vec<OsString> = paths
+                    let names: Vec<_> = paths
                         .iter()
-                        .map(|path| path.file_name().unwrap_or_default().to_owned())
+                        .map(|path| path.file_name().unwrap_or_default().to_string_lossy())
                         .collect();
-                    self.log
-                        .push(format!("Copied {} to clipboard", Subject(&names)));
+                    let dir = paths
+                        .first()
+                        .and_then(|path| path.parent())
+                        .unwrap_or(Path::new(""));
+                    self.log.push(format!(
+                        "Copied {} from {} to the clipboard",
+                        Subject::all(names.as_slice()),
+                        dir.display()
+                    ));
                 }
             }
             IoEvent::ClipboardFilesRead { dest, result } => {
@@ -1023,4 +1045,26 @@ impl Default for App {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn clipboard_line(about: &ClipboardText) -> String {
+    let ClipboardText::Entries {
+        location,
+        names,
+        paths,
+    } = about
+    else {
+        return "Copied the log to the clipboard".to_owned();
+    };
+    let what = match (paths, names.len()) {
+        (true, 1) => "path",
+        (true, _) => "paths",
+        (false, 1) => "name",
+        (false, _) => "names",
+    };
+    let names: Vec<_> = names.iter().map(|name| name.to_string_lossy()).collect();
+    format!(
+        "Copied the {what} of {} in {location} to the clipboard",
+        Subject::all(names.as_slice())
+    )
 }

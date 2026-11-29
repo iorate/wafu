@@ -34,7 +34,7 @@ impl Worker<'_> {
                     let message = error
                         .io_error()
                         .map_or_else(|| error.to_string(), ToString::to_string);
-                    (self.report)(OperationEvent::Skipped {
+                    (self.report)(OperationEvent::Unreadable {
                         path,
                         error: IoError::new(message),
                     });
@@ -203,7 +203,7 @@ mod tests {
         let skipped: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
-                OperationEvent::Skipped { path, .. } => Some(path),
+                OperationEvent::Unreadable { path, .. } => Some(path),
                 _ => None,
             })
             .collect();

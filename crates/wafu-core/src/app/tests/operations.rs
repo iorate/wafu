@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::app::{Change, Effect, IoEvent, MenuAnchor, Msg, Os, Side, SpawnName};
+use crate::app::{Change, ClipboardText, Effect, IoEvent, MenuAnchor, Msg, Os, Side, SpawnName};
 use crate::command::Command;
 use crate::entry::{Entry, EntryKind, SpecialKind};
 use crate::error::IoError;
@@ -190,8 +190,12 @@ fn finished_items_lose_their_marks_and_skipped_ones_keep_them() {
 
     assert_eq!(harness.marks(Side::Left), ["c"]);
     assert_eq!(
-        harness.log().last().map(String::as_str),
-        Some("Copied 2 items (1 skipped)")
+        harness.log().last().cloned(),
+        Some(format!(
+            "Copied 1 of 2 items (a) from {} to {}",
+            shown_place(LEFT),
+            shown_place(RIGHT)
+        ))
     );
     assert_eq!(harness.view().popup, None);
     assert!(matches!(
@@ -651,10 +655,12 @@ fn delete_counts_several_targets_and_enter_confirms() {
         })]
     );
 
+    harness.operation(OperationEvent::ItemDone { index: 0 });
+    harness.operation(OperationEvent::ItemDone { index: 1 });
     harness.finish(Outcome::Completed { skipped: 0 });
     assert_eq!(
-        harness.log().last().map(String::as_str),
-        Some("Deleted 2 items")
+        harness.log().last().cloned(),
+        Some(format!("Deleted 2 items (a, b) from {}", shown_place(LEFT)))
     );
     assert!(matches!(
         harness.take_effects().as_slice(),
@@ -707,10 +713,11 @@ fn trash_starts_at_once() {
     );
     assert_eq!(harness.view().popup.unwrap().title, "Moving to trash");
 
+    harness.operation(OperationEvent::ItemDone { index: 0 });
     harness.finish(Outcome::Completed { skipped: 0 });
     assert_eq!(
-        harness.log().last().map(String::as_str),
-        Some("Moved a to the trash")
+        harness.log().last().cloned(),
+        Some(format!("Moved a from {} to the trash", shown_place(LEFT)))
     );
 }
 
@@ -740,8 +747,11 @@ fn calculate_size_starts_at_once_and_logs_the_total_without_reading_again() {
         unreadable: 0,
     });
     assert_eq!(
-        harness.log().last().map(String::as_str),
-        Some("Size of a: 1,234 bytes (1.3KB) in 0 directories and 1 file")
+        harness.log().last().cloned(),
+        Some(format!(
+            "Size of a in {}: 1,234 bytes (1.3KB), 0 directories, 1 file",
+            shown_place(LEFT)
+        ))
     );
     assert_eq!(harness.take_effects(), vec![]);
 }
@@ -775,8 +785,11 @@ fn calculate_size_on_disk_starts_at_once_and_logs_the_total_without_reading_agai
         unreadable: 0,
     });
     assert_eq!(
-        harness.log().last().map(String::as_str),
-        Some("Size on disk of a: 4,096 bytes (4.0KB) in 0 directories and 1 file")
+        harness.log().last().cloned(),
+        Some(format!(
+            "Size on disk of a in {}: 4,096 bytes (4.0KB), 0 directories, 1 file",
+            shown_place(LEFT)
+        ))
     );
     assert_eq!(harness.take_effects(), vec![]);
 }
@@ -924,7 +937,13 @@ fn find_stopped_at_the_limit_logs_it_and_lists_what_it_found() {
         truncated: true,
     });
 
-    assert_eq!(harness.log(), ["Find stopped at 2 matches"]);
+    assert_eq!(
+        harness.log(),
+        [format!(
+            "Find stopped at 2 matches for \"*\" in {}",
+            shown_place(LEFT)
+        )]
+    );
     assert_eq!(harness.popup_labels(), ["a", "b"]);
 }
 
@@ -1156,8 +1175,8 @@ fn a_rename_puts_the_cursor_on_the_new_name() {
     harness.load(Side::Left, vec![file("b"), file("c"), file("z")]);
     assert_eq!(harness.cursor_name(Side::Left), "z");
     assert_eq!(
-        harness.log().last().map(String::as_str),
-        Some("Renamed a to z")
+        harness.log().last().cloned(),
+        Some(format!("Renamed a \u{2192} z in {LEFT}"))
     );
 }
 
@@ -1341,7 +1360,11 @@ fn new_dir_without_going_to_it_puts_the_cursor_on_the_first_component() {
     assert_eq!(harness.cursor_name(Side::Left), "a");
     assert_eq!(
         harness.log().last().cloned(),
-        Some(format!("Created {}", Path::new("a").join("b").display()))
+        Some(format!(
+            "Created directory {} in {}",
+            Path::new("a").join("b").display(),
+            shown_place(LEFT)
+        ))
     );
 }
 
@@ -1398,7 +1421,7 @@ fn new_file_creates_an_empty_file_and_puts_the_cursor_on_it() {
     assert_eq!(harness.cursor_name(Side::Left), "n.txt");
     assert_eq!(
         harness.log().last().cloned(),
-        Some("Created n.txt".to_owned())
+        Some(format!("Created n.txt in {}", shown_place(LEFT)))
     );
 }
 
@@ -1422,27 +1445,26 @@ fn new_file_refuses_a_name_that_is_a_path() {
 }
 
 #[test]
-fn a_creation_in_the_other_pane_logs_its_name() {
+fn a_creation_in_the_other_pane_logs_its_name_in_that_pane_s_directory() {
     let mut harness = three_files();
 
     harness.changed_result(Change::FileCreated(path(RIGHT, "n.txt")), None);
 
     assert_eq!(
         harness.log().last().cloned(),
-        Some("Created n.txt".to_owned())
+        Some(format!("Created n.txt in {}", shown_place(RIGHT)))
     );
 }
 
 #[test]
-fn a_creation_outside_both_panes_logs_its_full_path() {
+fn a_creation_outside_both_panes_logs_its_name_in_its_parent() {
     let mut harness = three_files();
-    let created = PathBuf::from("/elsewhere").join("n.txt");
 
-    harness.changed_result(Change::FileCreated(created.clone()), None);
+    harness.changed_result(Change::FileCreated(path("/elsewhere", "n.txt")), None);
 
     assert_eq!(
         harness.log().last().cloned(),
-        Some(format!("Created {}", created.display()))
+        Some("Created n.txt in /elsewhere".to_owned())
     );
 }
 
@@ -2027,7 +2049,7 @@ fn log_copy_copies_every_kept_line_and_nothing_when_empty() {
 
     for name in ["one", "two"] {
         harness.send(Msg::Io(IoEvent::ClipboardSet {
-            text: String::new(),
+            about: ClipboardText::Log,
             error: Some(IoError::new(name)),
         }));
     }
@@ -2037,9 +2059,21 @@ fn log_copy_copies_every_kept_line_and_nothing_when_empty() {
 
     assert_eq!(
         harness.take_effects(),
-        vec![Effect::Clipboard(
-            "Cannot copy to the clipboard: one\nCannot copy to the clipboard: two".to_owned()
-        )]
+        vec![Effect::Clipboard {
+            text: "Cannot copy to the clipboard: one\nCannot copy to the clipboard: two".to_owned(),
+            about: ClipboardText::Log,
+        }]
+    );
+    echo_clipboard(
+        &mut harness,
+        Effect::Clipboard {
+            text: String::new(),
+            about: ClipboardText::Log,
+        },
+    );
+    assert_eq!(
+        harness.log().last().unwrap(),
+        "Copied the log to the clipboard"
     );
 }
 
@@ -2052,10 +2086,10 @@ fn copy_path_on_the_parent_row_copies_the_directory_itself() {
     harness.edit("copy_path");
     harness.press("Enter");
 
-    assert_eq!(
-        harness.take_effects(),
-        vec![Effect::Clipboard(shown("/home", "user"))]
-    );
+    assert!(matches!(
+        harness.take_effects().as_slice(),
+        [Effect::Clipboard { text, .. }] if *text == shown("/home", "user")
+    ));
 }
 
 #[test]
@@ -2205,35 +2239,53 @@ fn a_failed_shell_menu_is_logged_and_a_closed_one_is_not() {
 }
 
 #[test]
-fn clipboard_copies_are_logged_with_the_text_or_the_line_count() {
+fn clipboard_copies_are_logged_with_what_was_copied_and_where_it_is() {
     let mut harness = three_files();
-    harness.config("[keys.filelist]\n\"F2\" = \"copy_name\"");
+    harness.config("[keys.filelist]\n\"F2\" = \"copy_name\"\n\"F3\" = \"copy_path\"");
     harness.press("Down");
     harness.take_effects();
+    let place = shown_place(LEFT);
 
-    harness.press("F2");
-    assert_eq!(harness.take_effects(), [Effect::Clipboard("a".to_owned())]);
-    harness.send(Msg::Io(IoEvent::ClipboardSet {
-        text: "a".to_owned(),
-        error: None,
-    }));
-    assert_eq!(harness.log().last().unwrap(), "Copied to clipboard: a");
+    for (key, line) in [
+        (
+            "F2",
+            format!("Copied the name of a in {place} to the clipboard"),
+        ),
+        (
+            "F3",
+            format!("Copied the path of a in {place} to the clipboard"),
+        ),
+    ] {
+        harness.press(key);
+        let effects = harness.take_effects();
+        assert!(
+            matches!(effects.as_slice(), [Effect::Clipboard { text, .. }] if text.ends_with('a')),
+            "{effects:?}"
+        );
+        echo_clipboard(&mut harness, effects.into_iter().next().unwrap());
+        assert_eq!(harness.log().last().unwrap(), &line);
+    }
 
     harness.press("Space");
     harness.press("Space");
-    harness.press("F2");
-    assert_eq!(
-        harness.take_effects(),
-        [Effect::Clipboard("a\nb".to_owned())]
-    );
-    harness.send(Msg::Io(IoEvent::ClipboardSet {
-        text: "a\nb".to_owned(),
-        error: None,
-    }));
-    assert_eq!(harness.log().last().unwrap(), "Copied 2 lines to clipboard");
+    for (key, line) in [
+        (
+            "F2",
+            format!("Copied the names of 2 items (a, b) in {place} to the clipboard"),
+        ),
+        (
+            "F3",
+            format!("Copied the paths of 2 items (a, b) in {place} to the clipboard"),
+        ),
+    ] {
+        harness.press(key);
+        let effect = harness.take_effects().into_iter().next().unwrap();
+        echo_clipboard(&mut harness, effect);
+        assert_eq!(harness.log().last().unwrap(), &line);
+    }
 
     harness.send(Msg::Io(IoEvent::ClipboardSet {
-        text: String::new(),
+        about: ClipboardText::Log,
         error: Some(IoError::new("no clipboard")),
     }));
     assert_eq!(
@@ -2258,7 +2310,10 @@ fn copy_files_takes_the_cursor_entry_without_marks_and_logs_its_name() {
         paths: vec![path(LEFT, "a")],
         error: None,
     }));
-    assert_eq!(harness.log(), ["Copied a to clipboard"]);
+    assert_eq!(
+        harness.log(),
+        [format!("Copied a from {LEFT} to the clipboard")]
+    );
 }
 
 #[test]
@@ -2278,7 +2333,12 @@ fn copy_files_takes_the_marks_and_keeps_them() {
         [Effect::ClipboardFiles(paths.clone())]
     );
     harness.send(Msg::Io(IoEvent::ClipboardFilesSet { paths, error: None }));
-    assert_eq!(harness.log(), ["Copied 2 items to clipboard"]);
+    assert_eq!(
+        harness.log(),
+        [format!(
+            "Copied 2 items (a, c) from {LEFT} to the clipboard"
+        )]
+    );
     assert_eq!(harness.marks(Side::Left), ["a", "c"]);
 }
 
@@ -2483,7 +2543,10 @@ fn a_paste_keeps_the_marks_of_the_pane_and_reads_again_only_where_it_pasted() {
     harness.finish(Outcome::Completed { skipped: 1 });
 
     assert_eq!(harness.marks(Side::Left), ["a"]);
-    assert_eq!(harness.log(), ["Pasted 2 items (1 skipped)"]);
+    assert_eq!(
+        harness.log(),
+        [format!("Pasted 1 of 2 items (a) from {RIGHT} to {LEFT}")]
+    );
     assert!(matches!(
         harness.take_effects().as_slice(),
         [Effect::ReadDir {
@@ -2552,10 +2615,7 @@ fn files_read_from_the_clipboard_during_an_operation_are_not_pasted() {
 
     assert_eq!(
         harness.log(),
-        [
-            "Cannot paste: another command is in progress",
-            "Copied 2 items"
-        ]
+        ["Cannot paste: another command is in progress"]
     );
 }
 
@@ -2854,4 +2914,11 @@ fn conflicting() -> Harness {
     });
     assert!(matches!(harness.popup(), Some(Popup::Conflict(_))));
     harness
+}
+
+fn echo_clipboard(harness: &mut Harness, effect: Effect) {
+    let Effect::Clipboard { about, .. } = effect else {
+        panic!("not a clipboard effect: {effect:?}");
+    };
+    harness.send(Msg::Io(IoEvent::ClipboardSet { about, error: None }));
 }
