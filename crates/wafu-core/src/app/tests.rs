@@ -22,6 +22,7 @@ mod operations;
 mod preview;
 
 const BASE_PATH: &str = "/home/user/.config/wafu/common.toml";
+const SAVE_HISTORY: &str = "[filelist]\nsave_history = true\n";
 
 #[test]
 fn start_resolves_both_panes_then_watches_and_reads_them() {
@@ -2030,7 +2031,7 @@ fn filtering_the_history_scrolls_back_to_the_top() {
         Os::Linux,
         Some("/h19"),
         Some("/tmp"),
-        config_source(""),
+        config_source(SAVE_HISTORY),
         Ok(Some(state)),
     ));
     harness.resolve(Side::Left, "/h19", None);
@@ -2315,6 +2316,24 @@ fn go_back_with_nothing_readable_to_the_oldest_keeps_the_place_and_position() {
 }
 
 #[test]
+fn clear_history_keeps_only_the_current_place_of_both_panes() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.press("Backspace");
+    harness.load(Side::Left, vec![]);
+    harness.press("Tab");
+    harness.press("Backspace");
+    harness.load(Side::Right, vec![]);
+    harness.take_effects();
+
+    harness.press("Ctrl+Shift+H");
+
+    assert_eq!(harness.history(Side::Left), [shown_place("/home")]);
+    assert_eq!(harness.history(Side::Right), [shown_place("/")]);
+    assert_eq!(harness.take_effects(), vec![]);
+    assert_eq!(harness.log(), Vec::<String>::new());
+}
+
+#[test]
 fn history_popup_lists_newest_first_and_narrows_to_what_is_typed() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.press("Backspace");
@@ -2416,7 +2435,7 @@ fn tab_to_a_history_of_the_same_length_keeps_the_cursor_in_view() {
         Os::Linux,
         Some("/l2"),
         Some("/r2"),
-        config_source(""),
+        config_source(SAVE_HISTORY),
         Ok(Some(state)),
     ));
     harness.resolve(Side::Left, "/l2", None);
@@ -3652,7 +3671,7 @@ fn start_prefers_the_saved_display_state_and_falls_back_to_the_defaults() {
         Os::Linux,
         Some("/home/user"),
         Some("/tmp"),
-        config_source(""),
+        config_source(SAVE_HISTORY),
         Ok(Some(state)),
     ));
     harness.resolve(Side::Left, "/home/user", None);
@@ -3732,7 +3751,7 @@ fn start_without_a_saved_history_position_continues_from_the_newest_place() {
         Os::Linux,
         Some("/home/user"),
         Some("/tmp"),
-        config_source(""),
+        config_source(SAVE_HISTORY),
         Ok(Some(state)),
     ));
     harness.resolve(Side::Left, "/home/user", None);
@@ -3751,7 +3770,7 @@ fn start_keeps_only_the_newest_saved_places_within_max_history() {
         Os::Linux,
         Some("/home/user"),
         Some("/tmp"),
-        config_source("[filelist]\nmax_history = 2\n"),
+        config_source("[filelist]\nmax_history = 2\nsave_history = true\n"),
         Ok(Some(saved_history(&["/a", "/b", "/c"]))),
     ));
     harness.resolve(Side::Left, "/home/user", None);
@@ -3760,6 +3779,43 @@ fn start_keeps_only_the_newest_saved_places_within_max_history() {
     assert_eq!(
         harness.history(Side::Left),
         ["/c".to_owned(), shown_place("/home/user")]
+    );
+}
+
+#[test]
+fn start_without_save_history_leaves_out_the_saved_history() {
+    let mut harness = Harness::start_from(start_msg_with(
+        Os::Linux,
+        Some("/home/user"),
+        Some("/tmp"),
+        config_source(""),
+        Ok(Some(saved_history(&["/a", "/b"]))),
+    ));
+    harness.resolve(Side::Left, "/home/user", None);
+    harness.load(Side::Left, vec![]);
+
+    assert_eq!(harness.history(Side::Left), [shown_place("/home/user")]);
+}
+
+#[test]
+fn an_inherited_instance_restores_the_saved_history_without_save_history() {
+    let Msg::Start(mut start) = start_msg_with(
+        Os::Linux,
+        Some("/home/user"),
+        Some("/tmp"),
+        config_source(""),
+        Ok(Some(saved_history(&["/a", "/b"]))),
+    ) else {
+        unreachable!()
+    };
+    start.inherited = true;
+    let mut harness = Harness::start_from(Msg::Start(start));
+    harness.resolve(Side::Left, "/home/user", None);
+    harness.load(Side::Left, vec![]);
+
+    assert_eq!(
+        harness.history(Side::Left),
+        ["/a".to_owned(), "/b".to_owned(), shown_place("/home/user")]
     );
 }
 
@@ -3850,7 +3906,7 @@ fn reloading_a_lower_max_history_drops_the_oldest_places() {
         Os::Linux,
         Some("/home/user"),
         Some("/tmp"),
-        config_source(""),
+        config_source(SAVE_HISTORY),
         Ok(Some(saved_history(&["/a", "/b"]))),
     ));
     harness.resolve(Side::Left, "/home/user", None);
@@ -3870,7 +3926,7 @@ fn a_history_move_still_loading_follows_the_places_a_reload_drops() {
         Os::Linux,
         Some("/home/user"),
         Some("/tmp"),
-        config_source(""),
+        config_source(SAVE_HISTORY),
         Ok(Some(saved_history(&["/a", "/b", "/c"]))),
     ));
     harness.resolve(Side::Left, "/home/user", None);
@@ -3895,7 +3951,7 @@ fn a_history_move_still_loading_becomes_a_visit_when_a_reload_drops_its_place() 
         Os::Linux,
         Some("/home/user"),
         Some("/tmp"),
-        config_source(""),
+        config_source(SAVE_HISTORY),
         Ok(Some(saved_history(&["/a", "/b", "/c"]))),
     ));
     harness.resolve(Side::Left, "/home/user", None);
@@ -4061,7 +4117,7 @@ fn a_failed_watch_of_a_configuration_file_names_that_file() {
 
 #[test]
 fn quit_saves_the_state() {
-    let mut harness = Harness::start("/home/user", "/tmp");
+    let mut harness = Harness::start_with_config("/home/user", "/tmp", SAVE_HISTORY);
     harness.load(Side::Left, vec![file("a")]);
     harness.press("Space");
     harness.press("S");
@@ -4112,6 +4168,22 @@ fn quit_saves_the_state() {
 }
 
 #[test]
+fn quit_without_save_history_saves_no_history() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.take_effects();
+
+    harness.press("Q");
+
+    let effects = harness.take_effects();
+    let [Effect::SaveState(state), Effect::Quit] = effects.as_slice() else {
+        panic!("expected SaveState and Quit");
+    };
+    assert_eq!(state.left.path, Some(PathBuf::from("/home/user")));
+    assert_eq!(state.left.history, Vec::<PathBuf>::new());
+    assert_eq!(state.left.history_pos, None);
+}
+
+#[test]
 fn shift_q_quits_without_saving_the_state() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.take_effects();
@@ -4138,6 +4210,7 @@ fn closing_the_window_saves_the_state_and_quits() {
 fn a_pane_without_a_place_saves_no_path() {
     let mut harness = Harness::start_unresolved(Os::Linux, "/home/user", "/tmp");
     harness.press("Esc");
+    harness.config(SAVE_HISTORY);
     harness.take_effects();
 
     harness.send(Msg::CloseRequested);
@@ -4171,6 +4244,7 @@ fn new_window_hands_over_the_state_and_logs_a_failure() {
     };
     assert_eq!(state.left.path, Some(PathBuf::from("/home/user")));
     assert_eq!(state.right.path, Some(PathBuf::from("/tmp")));
+    assert_eq!(state.left.history, [PathBuf::from("/home/user")]);
     assert_eq!(state.window, None);
 
     harness.send(Msg::Io(IoEvent::Spawned {
@@ -4614,7 +4688,7 @@ fn back_to_b_with_the_history_open() -> Harness {
         Os::Linux,
         Some("/c"),
         Some("/tmp"),
-        config_source(""),
+        config_source(SAVE_HISTORY),
         Ok(Some(state)),
     ));
     harness.resolve(Side::Left, "/c", None);

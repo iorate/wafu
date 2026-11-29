@@ -756,6 +756,11 @@ impl App {
             Command::GoHome => self.go_home(effects),
             Command::GoBack => self.go_back(effects),
             Command::GoForward => self.go_forward(effects),
+            Command::ClearHistory => {
+                for pane in &mut self.panes {
+                    pane.clear_history();
+                }
+            }
             Command::Drives => self.list_drives(DrivePurpose::Show, command, effects),
             Command::GoPrevDrive => self.list_drives(DrivePurpose::Prev, command, effects),
             Command::GoNextDrive => self.list_drives(DrivePurpose::Next, command, effects),

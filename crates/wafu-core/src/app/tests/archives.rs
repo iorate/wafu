@@ -2335,6 +2335,7 @@ fn the_state_saves_the_directory_holding_the_archive() {
     };
     assert_eq!(state.left.path, Some(PathBuf::from(LEFT)));
 
+    harness.config("[filelist]\nsave_history = true\n");
     harness.press("Q");
 
     let effects = harness.take_effects();

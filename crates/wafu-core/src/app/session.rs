@@ -64,8 +64,9 @@ impl App {
             Some(state) => (Some(&state.left), Some(&state.right)),
             None => (None, None),
         };
-        self.restore_pane(Side::Left, left_state);
-        self.restore_pane(Side::Right, right_state);
+        let with_history = inherited || self.config.filelist.save_history;
+        self.restore_pane(Side::Left, left_state, with_history);
+        self.restore_pane(Side::Right, right_state, with_history);
         if let Some(state) = &state {
             if let Some(percent) = state.split_percent {
                 self.split_percent = percent.clamp(super::SPLIT_MIN, super::SPLIT_MAX);
@@ -128,7 +129,7 @@ impl App {
         }
     }
 
-    pub(super) fn state_file(&self) -> StateFile {
+    pub(super) fn state_file(&self, with_history: bool) -> StateFile {
         let pane_state = |side: Side| {
             let pane = self.pane(side);
             let dir = pane.location().dir();
@@ -142,8 +143,12 @@ impl App {
                 dirs_first: Some(sort.dirs_first),
                 ignore_case: Some(sort.ignore_case),
                 show_hidden: Some(pane.show_hidden()),
-                history: pane.history().items().to_vec(),
-                history_pos: Some(pane.history().pos()),
+                history: if with_history {
+                    pane.history().items().to_vec()
+                } else {
+                    Vec::new()
+                },
+                history_pos: with_history.then(|| pane.history().pos()),
             }
         };
         StateFile {
@@ -164,14 +169,16 @@ impl App {
     // shutdown) saves nothing.
     pub(super) fn quit(&mut self, save: bool, effects: &mut Vec<Effect>) {
         if save {
-            effects.push(Effect::SaveState(self.state_file()));
+            effects.push(Effect::SaveState(
+                self.state_file(self.config.filelist.save_history),
+            ));
         }
         effects.push(Effect::Quit);
     }
 
     pub(super) fn new_window(&mut self, as_admin: bool, effects: &mut Vec<Effect>) {
         effects.push(Effect::SpawnNewWindow {
-            state: self.state_file(),
+            state: self.state_file(true),
             as_admin,
         });
     }
@@ -357,7 +364,7 @@ impl App {
         }
     }
 
-    fn restore_pane(&mut self, side: Side, state: Option<&PaneState>) {
+    fn restore_pane(&mut self, side: Side, state: Option<&PaneState>, with_history: bool) {
         let Some(state) = state else {
             return;
         };
@@ -374,6 +381,9 @@ impl App {
             ignore_case: state.ignore_case.unwrap_or(default.ignore_case),
         });
         pane.set_show_hidden(state.show_hidden.unwrap_or(false));
+        if !with_history {
+            return;
+        }
         pane.restore_history(History::restore(
             state.history.clone(),
             state.history_pos.unwrap_or(usize::MAX),

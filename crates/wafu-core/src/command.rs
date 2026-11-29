@@ -64,6 +64,11 @@ const NAMES: &[(Command, &str, &str)] = &[
         "Go forward in the active pane's history",
     ),
     (
+        Command::ClearHistory,
+        "clear_history",
+        "Clear the history of both panes",
+    ),
+    (
         Command::Drives,
         "drives",
         "Go to the drive picked from the list",
@@ -497,6 +502,7 @@ pub enum Command {
     History,
     GoBack,
     GoForward,
+    ClearHistory,
     Drives,
     GoPrevDrive,
     GoNextDrive,
@@ -756,6 +762,7 @@ impl Command {
             | Self::History
             | Self::GoBack
             | Self::GoForward
+            | Self::ClearHistory
             | Self::Drives
             | Self::GoPrevDrive
             | Self::GoNextDrive

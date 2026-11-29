@@ -606,6 +606,10 @@ impl Pane {
         }
     }
 
+    pub(crate) fn clear_history(&mut self) {
+        self.history.clear();
+    }
+
     pub(crate) fn archive_passwords(&self) -> &Passwords {
         &self.archive_passwords
     }

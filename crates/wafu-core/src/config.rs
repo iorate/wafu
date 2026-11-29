@@ -82,6 +82,7 @@ pub struct FileListConfig {
     pub min_name_chars: usize,
     /// How many places each pane's history keeps.
     pub max_history: usize,
+    pub save_history: bool,
     /// How many matches a find collects before it stops.
     pub max_find_matches: usize,
     /// How far apart two modification times may be, in milliseconds, for
@@ -391,6 +392,7 @@ impl Config {
                 extension_chars: 4,
                 min_name_chars: 8,
                 max_history: 100,
+                save_history: false,
                 max_find_matches: 10_000,
                 // FAT and zip keep times in steps of two seconds.
                 mark_compare_tolerance_ms: 2000,
