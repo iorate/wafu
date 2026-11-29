@@ -48,6 +48,7 @@ A relative path is taken from the directory of the file that names it.
 | `extension_chars` | an integer from 1 to 255 | `4` | How many characters of an extension the extension column holds after the dot. A longer extension ends in an ellipsis. |
 | `min_name_chars` | an integer from 1 to 255 | `8` | How many characters of a name a narrow pane still shows before cutting off the other columns. |
 | `max_history` | an integer of 1 or more | `100` | How many places each pane's history keeps, for `history`, `go_back`, and `go_forward`. |
+| `save_history` | true or false | `false` | Save each pane's history on quit for the next start. |
 | `max_find_matches` | an integer of 1 or more | `10000` | How many matches `find` collects before it stops. |
 | `mark_compare_tolerance_ms` | an integer of 0 or more | `2000` | How many milliseconds apart two modification times may be for `mark_compare` to take them as the same. `0` compares them exactly. |
 

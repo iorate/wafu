@@ -112,6 +112,12 @@ pub(super) const FILELIST: &[Setting<FileListConfig>] = &[
         "How many places each pane's history keeps, for `history`, `go_back`, and `go_forward`."
     ),
     setting!(
+        "save_history",
+        Bool,
+        save_history,
+        "Save each pane's history on quit for the next start."
+    ),
+    setting!(
         "max_find_matches",
         Limit,
         max_find_matches,

@@ -29,6 +29,7 @@ const DEFAULT_FILELIST: &[(&str, &str)] = &[
     ("H", "history"),
     ("Ctrl+Shift+Left", "go_back"),
     ("Ctrl+Shift+Right", "go_forward"),
+    ("Ctrl+Shift+H", "clear_history"),
     ("L", "drives"),
     ("Ctrl+Left", "go_prev_drive"),
     ("Ctrl+Right", "go_next_drive"),

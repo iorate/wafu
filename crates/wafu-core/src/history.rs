@@ -91,6 +91,15 @@ impl History {
         }
     }
 
+    /// Drops every place but the current one.
+    pub fn clear(&mut self) {
+        if !self.items.is_empty() {
+            self.items.swap(0, self.pos);
+            self.items.truncate(1);
+        }
+        self.pos = 0;
+    }
+
     fn drop_excess(&mut self) {
         let excess = self.items.len().saturating_sub(self.max_items);
         self.items.drain(..excess);
@@ -213,6 +222,19 @@ mod tests {
         assert_eq!(history.items(), &places(3)[1..]);
         assert_eq!(history.pos(), 1);
         assert_eq!(history.beside(history.pos(), Step::Forward), None);
+    }
+
+    #[test]
+    fn clear_keeps_only_the_current_place() {
+        let mut history = History::restore(places(3), 1, usize::MAX);
+
+        history.clear();
+        assert_eq!(history.items(), [PathBuf::from("/1")]);
+        assert_eq!(history.pos(), 0);
+
+        let mut history = History::new();
+        history.clear();
+        assert_eq!(history.items(), Vec::<PathBuf>::new());
     }
 
     fn places(count: usize) -> Vec<PathBuf> {

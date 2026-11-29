@@ -27,6 +27,7 @@ To bind keys to these commands, see [Keys](configuration.md#keys). A command wor
 | `history` | `H` | Go to a directory picked from the history of the active or the other pane |
 | `go_back` | `Ctrl+Shift+Left` | Go back in the active pane's history |
 | `go_forward` | `Ctrl+Shift+Right` | Go forward in the active pane's history |
+| `clear_history` | `Ctrl+Shift+H` | Clear the history of both panes |
 | `drives` | `L` | Go to the drive picked from the list (Windows only) |
 | `go_prev_drive` | `Ctrl+Left` | Go to the previous drive, wrapping around (Windows only) |
 | `go_next_drive` | `Ctrl+Right` | Go to the next drive, wrapping around (Windows only) |
