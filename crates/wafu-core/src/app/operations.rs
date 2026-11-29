@@ -2,7 +2,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
 use super::navigation::link_in_archive;
-use super::{App, Change, Effect, MenuAnchor, Os, PreviewSource, Side, SpawnName};
+use super::{App, Change, ClipboardText, Effect, MenuAnchor, Os, PreviewSource, Side, SpawnName};
 use crate::command::{Command, Context};
 use crate::entry::{Entry, EntryKind};
 use crate::error::{AppError, IoError};
@@ -11,8 +11,8 @@ use crate::filter::Filter;
 use crate::key::{Key, KeyBase, NamedKey};
 use crate::location::{ArchiveFormat, Location, Passwords};
 use crate::operation::{
-    ArchiveEntries, ArchiveOutput, FindQuery, OperationEvent, OperationKind, OperationSpec,
-    Outcome, OutcomeLine, Renames, Reply, Sources, plural,
+    ArchiveEntries, ArchiveOutput, EntryFate, FindQuery, OperationEvent, OperationKind,
+    OperationLog, OperationSpec, Outcome, Renames, Reply, Sources, plural,
 };
 use crate::pane::{HistoryMove, Targets};
 use crate::popup::{
@@ -119,13 +119,12 @@ impl App {
         let Some(dest) = self.other_dest(kind.verb()) else {
             return;
         };
-        let source_dir = location.base.clone();
         let sources = if location.in_archive() {
             Sources::Entries(self.archive_entries(&location, &names))
         } else {
-            source_paths(&source_dir, &names)
+            source_paths(&location.base, &names)
         };
-        self.start_operation(kind, source_dir, names, sources, Some(dest), effects);
+        self.start_operation(kind, location, names, sources, Some(dest), effects);
     }
 
     fn start_extract(&mut self, here: bool, effects: &mut Vec<Effect>) {
@@ -143,13 +142,12 @@ impl App {
             };
             dest
         };
-        let source_dir = location.base.clone();
         let sources = if location.in_archive() {
             Sources::Entries(self.archive_entries(&location, &names))
         } else {
-            source_paths(&source_dir, &names)
+            source_paths(&location.base, &names)
         };
-        self.start_operation(kind, source_dir, names, sources, Some(dest), effects);
+        self.start_operation(kind, location, names, sources, Some(dest), effects);
     }
 
     fn open_compress(&mut self, here: bool) {
@@ -214,9 +212,10 @@ impl App {
             password: (!password.is_empty()).then(|| password.to_owned()),
         };
         let sources = source_paths(&dir, &names);
+        let asked = dest.join(name);
         self.begin_operation(
             OperationKind::Compress,
-            dir,
+            Location::new(dir),
             names,
             sources,
             Some(dest),
@@ -224,6 +223,9 @@ impl App {
             None,
             effects,
         );
+        if let Some(operation) = &mut self.operation {
+            operation.log.set_output(asked);
+        }
     }
 
     pub(super) fn confirm_delete(&mut self) {
@@ -243,7 +245,7 @@ impl App {
         effects: &mut Vec<Effect>,
     ) {
         let sources = source_paths(&dir, &names);
-        self.start_operation(kind, dir, names, sources, None, effects);
+        self.start_operation(kind, Location::new(dir), names, sources, None, effects);
     }
 
     fn start_calculation(&mut self, kind: OperationKind, effects: &mut Vec<Effect>) {
@@ -255,13 +257,18 @@ impl App {
 
     pub(super) fn start_find(&mut self, dir: PathBuf, pattern: Filter, effects: &mut Vec<Effect>) {
         let names = vec![dir.clone().into_os_string()];
+        let shown = pattern.pattern().to_owned();
         let sources = Sources::Find(FindQuery {
             dir: dir.clone(),
             pattern,
             show_hidden: self.active_pane().show_hidden(),
             max_matches: self.config.filelist.max_find_matches,
         });
-        self.start_operation(OperationKind::Find, dir, names, sources, None, effects);
+        let from = Location::new(dir);
+        self.start_operation(OperationKind::Find, from, names, sources, None, effects);
+        if let Some(operation) = &mut self.operation {
+            operation.log.set_pattern(shown);
+        }
     }
 
     pub(super) fn confirm_quit(&mut self) {
@@ -353,6 +360,7 @@ impl App {
         let Some(operation) = &mut self.operation else {
             return;
         };
+        operation.log.record(&event);
         match event {
             OperationEvent::Progress { current, done } => {
                 operation.current = Some(current);
@@ -375,13 +383,21 @@ impl App {
                     *done = true;
                 }
             }
-            OperationEvent::Skipped { path, error } => {
+            OperationEvent::Entry {
+                path,
+                fate: EntryFate::Unwritable(error),
+                ..
+            } => {
                 if let Some(temp) = &mut operation.temp {
                     temp.entry_skipped = true;
+                    let path = temp.from.child_display(path.as_os_str());
+                    self.log.push(format!("Skipped {path}: {error}"));
                 }
-                self.log
-                    .push(format!("Skipped {}: {error}", path.display()));
             }
+            OperationEvent::ItemPartly { .. }
+            | OperationEvent::Entry { .. }
+            | OperationEvent::Output { .. }
+            | OperationEvent::Unreadable { .. } => {}
             OperationEvent::Conflict { source, dest } => {
                 self.show_operation_popup(Popup::Conflict(ConflictPopup::new(source, dest, false)));
             }
@@ -407,10 +423,10 @@ impl App {
                 for name in cycle.iter().filter_map(|&index| operation.names.get(index)) {
                     self.panes[operation.side.index()].unmark(name);
                 }
-                if let Some(renames) = &mut operation.renames
+                if let Some(renames) = &operation.renames
                     && let Some((old, _)) = renames.pairs.get(left)
                 {
-                    renames.left = Some((old.clone(), temp));
+                    operation.log.set_left(old.clone(), temp);
                 }
             }
             OperationEvent::Finished(outcome) => self.finished(&outcome, effects),
@@ -515,18 +531,23 @@ impl App {
         });
         self.start_operation(
             OperationKind::Rename,
-            popup.dir,
+            Location::new(popup.dir),
             names,
             sources,
             None,
             effects,
         );
         if let Some(operation) = &mut self.operation {
+            operation.log.set_names(
+                pairs
+                    .iter()
+                    .map(|(old, new)| format!("{old} \u{2192} {new}"))
+                    .collect(),
+            );
             operation.renames = Some(RenameProgress {
                 done: vec![false; pairs.len()],
                 pairs,
                 cursor,
-                left: None,
             });
         }
     }
@@ -626,9 +647,10 @@ impl App {
         match (change, error) {
             (Change::Renamed { from, to }, None) => {
                 self.log.push(format!(
-                    "Renamed {} to {}",
+                    "Renamed {} \u{2192} {} in {}",
                     from.file_name().unwrap_or_default().to_string_lossy(),
-                    to.file_name().unwrap_or_default().to_string_lossy()
+                    to.file_name().unwrap_or_default().to_string_lossy(),
+                    from.parent().unwrap_or(Path::new("")).display()
                 ));
                 self.follow_renamed(&[(from.clone(), to.clone())], effects);
                 if let Some(dir) = to.parent() {
@@ -645,7 +667,7 @@ impl App {
                     .push(AppError::RenameFailed { path: from, source }.to_string());
             }
             (Change::DirCreated(path), None) => {
-                self.log.push(self.created_line(&path));
+                self.log.push(self.created_line(&path, "directory "));
                 if self.config.filelist.new_dir_goes_to_dir {
                     self.navigate(
                         self.active,
@@ -661,7 +683,7 @@ impl App {
                 }
             }
             (Change::FileCreated(path), None) => {
-                self.log.push(self.created_line(&path));
+                self.log.push(self.created_line(&path, ""));
                 if let Some((edit, dir)) = self.edit_after_create.take()
                     && edit == path
                 {
@@ -892,7 +914,18 @@ impl App {
                 }
             })
             .collect();
-        effects.push(Effect::Clipboard(lines.join("\n")));
+        effects.push(Effect::Clipboard {
+            text: lines.join("\n"),
+            about: ClipboardText::Entries {
+                location: targets.location,
+                names: targets
+                    .entries
+                    .into_iter()
+                    .map(|entry| entry.name)
+                    .collect(),
+                paths: full_paths,
+            },
+        });
     }
 
     pub(super) fn copy_files(&mut self, effects: &mut Vec<Effect>) {
@@ -1007,14 +1040,15 @@ impl App {
             .collect();
         self.start_operation(
             OperationKind::Copy,
-            dest.clone(),
+            Location::new(dest.clone()),
             names,
-            Sources::Paths(paths),
+            Sources::Paths(paths.clone()),
             Some(dest),
             effects,
         );
         if let Some(operation) = &mut self.operation {
             operation.paste = true;
+            operation.log.set_pasted(paths);
         }
     }
 
@@ -1159,10 +1193,10 @@ impl App {
 
     fn start_temp(&mut self, temp: Temp, entries: ArchiveEntries, effects: &mut Vec<Effect>) {
         let names = entries.names.iter().map(OsString::from).collect();
-        let source_dir = entries.archive.clone();
+        let from = temp.from.clone();
         self.begin_operation(
             OperationKind::ExtractToTemp,
-            source_dir,
+            from,
             names,
             Sources::Entries(entries),
             None,
@@ -1175,20 +1209,20 @@ impl App {
     fn start_operation(
         &mut self,
         kind: OperationKind,
-        source_dir: PathBuf,
+        from: Location,
         names: Vec<OsString>,
         sources: Sources,
         dest: Option<PathBuf>,
         effects: &mut Vec<Effect>,
     ) {
-        self.begin_operation(kind, source_dir, names, sources, dest, None, None, effects);
+        self.begin_operation(kind, from, names, sources, dest, None, None, effects);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn begin_operation(
         &mut self,
         kind: OperationKind,
-        source_dir: PathBuf,
+        from: Location,
         names: Vec<OsString>,
         sources: Sources,
         dest: Option<PathBuf>,
@@ -1199,7 +1233,7 @@ impl App {
         if names.is_empty() {
             return;
         }
-        if source_dir.as_os_str().is_empty() {
+        if from.base.as_os_str().is_empty() {
             return;
         }
         let remembered_levels = match &sources {
@@ -1216,11 +1250,16 @@ impl App {
             dest: dest.clone(),
             output,
         }));
+        let shown = names
+            .iter()
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
         self.operation = Some(Operation {
             kind,
             side: self.active,
             names,
-            source_dir,
+            source_dir: from.base.clone(),
+            log: OperationLog::new(kind, from, dest.clone(), shown),
             dest,
             current: None,
             done: 0,
@@ -1261,32 +1300,20 @@ impl App {
                 .temp
                 .as_ref()
                 .is_some_and(|temp| !temp.entry_skipped);
-        let line = || {
-            if let Some(line) = operation.temp.as_ref().and_then(|temp| temp.line(outcome)) {
-                return line;
-            }
-            let line = OutcomeLine {
-                kind: operation.kind,
-                paste: operation.paste,
-                outcome,
-                targets: &operation.names,
-            }
-            .to_string();
-            match &operation.renames {
-                Some(renames) => renames.line(outcome, line),
-                None => line,
-            }
+        let lines = match operation.temp.as_ref().and_then(|temp| temp.line(outcome)) {
+            Some(line) => vec![line],
+            None => operation.log.lines(outcome),
         };
-        if let Outcome::Found { paths, truncated } = outcome {
-            if *truncated {
-                self.log.push(line());
-            }
+        if let Outcome::Found { paths, .. } = outcome {
             self.popup = Some(Popup::List(ListPopup::found(
                 &operation.source_dir,
                 paths.clone(),
             )));
-        } else if !launch {
-            self.log.push(line());
+        }
+        if !launch {
+            for line in lines {
+                self.log.push(line);
+            }
         }
         if let Some(renames) = &operation.renames {
             self.follow_batch_rename(operation.side, &operation.source_dir, renames, effects);
@@ -1396,15 +1423,24 @@ impl App {
             .ok()
     }
 
-    fn created_line(&self, path: &Path) -> String {
-        let relative = [self.active, self.active.other()]
+    // Names what was made from the directory of a pane it is in, which is
+    // where it was asked for, else from its parent.
+    fn created_line(&self, path: &Path, kind: &str) -> String {
+        let (name, dir) = [self.active, self.active.other()]
             .into_iter()
             .find_map(|side| {
-                let rest = path.strip_prefix(&self.pane(side).location().base).ok()?;
-                (!rest.as_os_str().is_empty()).then(|| rest.components().collect::<PathBuf>())
+                let base = &self.pane(side).location().base;
+                let rest = path.strip_prefix(base).ok()?;
+                (!rest.as_os_str().is_empty())
+                    .then(|| (rest.components().collect::<PathBuf>(), base.clone()))
+            })
+            .unwrap_or_else(|| {
+                (
+                    PathBuf::from(path.file_name().unwrap_or_default()),
+                    path.parent().map(Path::to_path_buf).unwrap_or_default(),
+                )
             });
-        let shown = relative.unwrap_or_else(|| path.to_path_buf());
-        format!("Created {}", shown.display())
+        format!("Created {kind}{} in {}", name.display(), dir.display())
     }
 
     // Puts the cursor on something just made or renamed in the active pane and
@@ -1447,6 +1483,7 @@ pub(crate) struct Operation {
     // A copy from the clipboard into the pane. Its sources may be anywhere,
     // and only `dest` changes, so `source_dir` is `dest`.
     paste: bool,
+    log: OperationLog,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1509,20 +1546,6 @@ struct RenameProgress {
     // when the operation ends could find another item: reloads during it
     // move the cursor by name, and an old name can be taken by another item.
     cursor: Option<usize>,
-    // The old name of the item a failure left under a temporary name, and that name.
-    left: Option<(String, String)>,
-}
-
-impl RenameProgress {
-    fn line(&self, outcome: &Outcome, line: String) -> String {
-        match (outcome, self.pairs.as_slice(), &self.left) {
-            (Outcome::Completed { .. }, [(old, new)], _) => format!("Renamed {old} to {new}"),
-            (Outcome::Failed { .. }, _, Some((old, temp))) => {
-                format!("{line} ({old} left as {temp})")
-            }
-            _ => line,
-        }
-    }
 }
 
 fn source_paths(dir: &Path, names: &[OsString]) -> Sources {

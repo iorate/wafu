@@ -449,16 +449,7 @@ mod tests {
         replies: &'a mpsc::Receiver<Reply>,
         report: &'a dyn Fn(OperationEvent),
     ) -> Worker<'a> {
-        Worker {
-            owner_window: None,
-            nested,
-            replies,
-            report,
-            policy: None,
-            done: 0,
-            skipped: 0,
-            last_progress: None,
-        }
+        Worker::new(None, nested, replies, report)
     }
 
     // Each file holds its own name.

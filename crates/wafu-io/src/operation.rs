@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use wafu_core::{IoError, OperationEvent, OperationKind, OperationSpec, Outcome, Reply, Sources};
+use wafu_core::{
+    EntryFate, IoError, OperationEvent, OperationKind, OperationSpec, Outcome, Reply, Sources,
+};
 
 use crate::archive::NestedArchives;
 use crate::fs_ops::is_same_file;
@@ -39,16 +41,7 @@ pub(crate) fn run_operation(
     replies: &Receiver<Reply>,
     report: &dyn Fn(OperationEvent),
 ) {
-    let mut worker = Worker {
-        owner_window,
-        nested,
-        replies,
-        report,
-        policy: None,
-        done: 0,
-        skipped: 0,
-        last_progress: None,
-    };
+    let mut worker = Worker::new(owner_window, nested, replies, report);
     let outcome = worker.run(spec);
     report(OperationEvent::Finished(outcome));
 }
@@ -63,10 +56,43 @@ struct Worker<'a> {
     done: usize,
     skipped: usize,
     last_progress: Option<Instant>,
+    // The source being worked on and the directory it is in, which the
+    // paths reported for the entries under it start from.
+    item: usize,
+    base: PathBuf,
+    dest: PathBuf,
+    // The entries handled other than by making a directory, so that a
+    // source left partway can be told from one left untouched.
+    changed: usize,
+}
+
+impl<'a> Worker<'a> {
+    fn new(
+        owner_window: Option<isize>,
+        nested: &'a NestedArchives,
+        replies: &'a Receiver<Reply>,
+        report: &'a dyn Fn(OperationEvent),
+    ) -> Self {
+        Self {
+            owner_window,
+            nested,
+            replies,
+            report,
+            policy: None,
+            done: 0,
+            skipped: 0,
+            last_progress: None,
+            item: 0,
+            base: PathBuf::new(),
+            dest: PathBuf::new(),
+            changed: 0,
+        }
+    }
 }
 
 impl Worker<'_> {
     fn run(&mut self, spec: &OperationSpec) -> Outcome {
+        self.dest = spec.dest.clone().unwrap_or_default();
         match &spec.sources {
             Sources::Paths(paths) => match spec.kind {
                 OperationKind::CalculateSize => return self.calculate_size(paths, false),
@@ -121,17 +147,16 @@ impl Worker<'_> {
         spec: &OperationSpec,
     ) -> Result<(), Stop> {
         for (index, source) in paths.iter().enumerate() {
-            let complete = match kind {
-                OperationKind::Copy => {
-                    let dest = Self::destination(spec, source)?;
-                    self.transfer_item(source, &dest, Transfer::Copy)?
-                }
-                OperationKind::Move => {
-                    let dest = Self::destination(spec, source)?;
-                    self.move_item(source, &dest)?
-                }
-                OperationKind::Delete => self.delete_item(source)?,
-                OperationKind::Trash => self.trash_item(source)?,
+            self.item = index;
+            self.base = source.parent().map(Path::to_path_buf).unwrap_or_default();
+            let changed = self.changed;
+            let step = match kind {
+                OperationKind::Copy => Self::destination(spec, source)
+                    .and_then(|dest| self.transfer_item(source, &dest, Transfer::Copy)),
+                OperationKind::Move => Self::destination(spec, source)
+                    .and_then(|dest| self.move_item(source, &dest, false)),
+                OperationKind::Delete => self.delete_item(source),
+                OperationKind::Trash => self.trash_item(source),
                 OperationKind::Extract { .. }
                 | OperationKind::Compress
                 | OperationKind::ExtractToTemp
@@ -142,11 +167,55 @@ impl Worker<'_> {
                     return Err(failure(source, "unsupported operation"));
                 }
             };
-            if complete {
-                (self.report)(OperationEvent::ItemDone { index });
-            }
+            self.item_left(index, matches!(step, Ok(true)), changed);
+            step?;
         }
         Ok(())
+    }
+
+    fn item_left(&self, index: usize, complete: bool, changed: usize) {
+        if complete {
+            (self.report)(OperationEvent::ItemDone { index });
+        } else if self.changed > changed {
+            (self.report)(OperationEvent::ItemPartly { index });
+        }
+    }
+
+    fn report_entry(&self, item: usize, path: PathBuf, dest: &Path, fate: EntryFate) {
+        (self.report)(OperationEvent::Entry {
+            item,
+            path,
+            dest: dest.to_path_buf(),
+            fate,
+        });
+    }
+
+    fn report_written(&self, item: usize, path: PathBuf, dest: &Path, written: &Destination) {
+        let fate = if written.renamed {
+            EntryFate::Renamed(written.path.file_name().unwrap_or_default().to_owned())
+        } else if written.replace {
+            EntryFate::Replaced
+        } else {
+            return;
+        };
+        self.report_entry(item, path, dest, fate);
+    }
+
+    fn report_skipped(&self, src: &Path) {
+        self.report_entry(
+            self.item,
+            self.relative(src),
+            &self.dest,
+            EntryFate::Skipped,
+        );
+    }
+
+    fn report_settled(&self, src: &Path, written: &Destination) {
+        self.report_written(self.item, self.relative(src), &self.dest, written);
+    }
+
+    fn relative(&self, path: &Path) -> PathBuf {
+        path.strip_prefix(&self.base).unwrap_or(path).to_path_buf()
     }
 
     fn destination(spec: &OperationSpec, source: &Path) -> Result<PathBuf, Stop> {
@@ -222,6 +291,7 @@ impl Worker<'_> {
         transfer: Transfer,
     ) -> Step {
         let Some(dst) = self.clear_destination(src, dst, Some(src), &[])? else {
+            self.report_skipped(src);
             return Ok(false);
         };
         self.copy_file(src, &dst, meta, transfer)
@@ -239,6 +309,8 @@ impl Worker<'_> {
             copy_metadata(path, meta);
             Ok(())
         })?;
+        self.changed += 1;
+        self.report_settled(src, dst);
         if transfer == Transfer::MoveByCopy {
             remove_file(src).map_err(fail(src))?;
         }
@@ -249,6 +321,7 @@ impl Worker<'_> {
     fn transfer_link(&mut self, src: &Path, dst: &Path, transfer: Transfer) -> Step {
         let target = fs::read_link(src).map_err(fail(src))?;
         let Some(dst) = self.clear_destination(src, dst, Some(src), &[])? else {
+            self.report_skipped(src);
             return Ok(false);
         };
         self.copy_link(src, &target, &dst, transfer)
@@ -271,6 +344,8 @@ impl Worker<'_> {
         } else {
             make_symlink(target, src, &dst.path).map_err(fail(src))?;
         }
+        self.changed += 1;
+        self.report_settled(src, dst);
         if transfer == Transfer::MoveByCopy {
             remove_file(src).map_err(fail(src))?;
         }
@@ -293,6 +368,7 @@ impl Worker<'_> {
         keep: &[PathBuf],
     ) -> Result<Option<Destination>, Stop> {
         let mut dst = dst.to_path_buf();
+        let mut renamed = false;
         loop {
             let existing = match fs::symlink_metadata(&dst) {
                 Ok(existing) => existing,
@@ -300,6 +376,7 @@ impl Worker<'_> {
                     return Ok(Some(Destination {
                         path: dst,
                         replace: false,
+                        renamed,
                     }));
                 }
                 Err(error) => {
@@ -326,6 +403,7 @@ impl Worker<'_> {
                     return Ok(Some(Destination {
                         path: dst,
                         replace: true,
+                        renamed,
                     }));
                 }
                 Resolution::Skip => {
@@ -335,6 +413,7 @@ impl Worker<'_> {
                 Resolution::Rename(name) => {
                     let parent = dst.parent().map(Path::to_path_buf).unwrap_or_default();
                     dst = parent.join(name);
+                    renamed = true;
                 }
             }
         }
@@ -389,7 +468,8 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn move_item(&mut self, src: &Path, dst: &Path) -> Step {
+    // `renamed` means `dst` is the name a conflict was answered with.
+    fn move_item(&mut self, src: &Path, dst: &Path, renamed: bool) -> Step {
         self.begin(src)?;
         let meta = fs::symlink_metadata(src).map_err(fail(src))?;
         if meta.is_dir() && is_within(dst, src) {
@@ -401,6 +481,7 @@ impl Worker<'_> {
                 let dst = Destination {
                     path: dst.to_path_buf(),
                     replace: false,
+                    renamed,
                 };
                 return self.move_to(src, &dst, &meta);
             }
@@ -412,7 +493,7 @@ impl Worker<'_> {
             let mut complete = true;
             for child in children(src)? {
                 let name = child.file_name().unwrap_or_default();
-                complete &= self.move_item(&child, &dst.join(name))?;
+                complete &= self.move_item(&child, &dst.join(name), false)?;
             }
             if complete {
                 remove_dir(src).map_err(fail(src))?;
@@ -436,16 +517,18 @@ impl Worker<'_> {
                 let dst = Destination {
                     path: dst.to_path_buf(),
                     replace: true,
+                    renamed,
                 };
                 self.move_to(src, &dst, &meta)
             }
             Resolution::Skip => {
                 self.skipped += 1;
+                self.report_skipped(src);
                 Ok(false)
             }
             Resolution::Rename(name) => {
                 let parent = dst.parent().map(Path::to_path_buf).unwrap_or_default();
-                self.move_item(src, &parent.join(name))
+                self.move_item(src, &parent.join(name), true)
             }
         }
     }
@@ -461,10 +544,14 @@ impl Worker<'_> {
         match renamed {
             Ok(()) => {
                 self.done += 1;
+                self.changed += 1;
+                self.report_settled(src, dst);
                 Ok(true)
             }
+            // One renamed in a conflict is copied here rather than through
+            // `transfer_item`, which would not report the new name.
             Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
-                if !dst.replace {
+                if !dst.replace && !dst.renamed {
                     self.transfer_item(src, &dst.path, Transfer::MoveByCopy)
                 } else if meta.is_symlink() {
                     let target = fs::read_link(src).map_err(fail(src))?;
@@ -493,6 +580,7 @@ impl Worker<'_> {
             remove_file(path).map_err(fail(path))?;
         }
         self.done += 1;
+        self.changed += 1;
         Ok(true)
     }
 
@@ -659,6 +747,7 @@ enum Transfer {
 struct Destination {
     path: PathBuf,
     replace: bool,
+    renamed: bool,
 }
 
 enum Resolution {
@@ -1267,6 +1356,122 @@ mod tests {
                 .collect::<Vec<_>>(),
             [&OperationEvent::ItemDone { index: 0 }]
         );
+        assert_eq!(
+            entry_fates(&events),
+            [
+                (0, PathBuf::from("a"), EntryFate::Replaced),
+                (1, PathBuf::from("b"), EntryFate::Skipped),
+            ]
+        );
+    }
+
+    #[test]
+    fn entries_under_a_source_are_reported_from_its_directory() {
+        let dir = TempDir::new().unwrap();
+        let (src, dst) = two_dirs(&dir, &[], &[]);
+        fs::create_dir_all(src.join("d").join("e")).unwrap();
+        fs::create_dir_all(dst.join("d").join("e")).unwrap();
+        fs::write(src.join("d").join("e").join("x"), b"src").unwrap();
+        fs::write(dst.join("d").join("e").join("x"), b"dst").unwrap();
+        fs::write(src.join("d").join("y"), b"src").unwrap();
+
+        let (_, _, events) = run(
+            &copy(&[src.join("d")], &dst),
+            [Reply::Rename(OsString::from("x2"))],
+        );
+
+        assert_eq!(
+            entry_fates(&events),
+            [(
+                0,
+                PathBuf::from("d").join("e").join("x"),
+                EntryFate::Renamed(OsString::from("x2"))
+            )]
+        );
+        assert!(events.iter().all(|event| match event {
+            OperationEvent::Entry { dest, .. } => *dest == dst,
+            _ => true,
+        }));
+        assert!(events.contains(&OperationEvent::ItemDone { index: 0 }));
+    }
+
+    #[test]
+    fn a_source_is_partly_done_when_some_but_not_all_of_it_is() {
+        // A directory copied is made, which alone does not count; one moved
+        // is taken from the source, which does.
+        for (operation, sub) in [
+            (copy as fn(&[PathBuf], &Path) -> OperationSpec, true),
+            (mv, false),
+        ] {
+            let dir = TempDir::new().unwrap();
+            let (src, dst) = two_dirs(&dir, &[], &[]);
+            for name in ["part", "none"] {
+                fs::create_dir_all(src.join(name)).unwrap();
+                if sub {
+                    fs::create_dir(src.join(name).join("sub")).unwrap();
+                }
+                fs::create_dir_all(dst.join(name)).unwrap();
+                fs::write(src.join(name).join("x"), b"src").unwrap();
+                fs::write(dst.join(name).join("x"), b"dst").unwrap();
+            }
+            fs::write(src.join("part").join("y"), b"src").unwrap();
+            let spec = operation(&[src.join("part"), src.join("none")], &dst);
+
+            let (_, _, events) = run(&spec, [Reply::Skip { all: true }]);
+
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|event| matches!(
+                        event,
+                        OperationEvent::ItemDone { .. } | OperationEvent::ItemPartly { .. }
+                    ))
+                    .collect::<Vec<_>>(),
+                [&OperationEvent::ItemPartly { index: 0 }],
+                "{:?}",
+                spec.kind
+            );
+        }
+    }
+
+    #[test]
+    fn a_source_left_partway_by_a_failure_is_partly_done() {
+        let dir = TempDir::new().unwrap();
+        let (src, dst) = two_dirs(&dir, &[], &[]);
+        fs::create_dir_all(src.join("d")).unwrap();
+        fs::write(src.join("d").join("a"), b"a").unwrap();
+        fs::write(src.join("d").join("b"), b"b").unwrap();
+        fs::create_dir_all(dst.join("d").join("b")).unwrap();
+
+        let (outcome, _, events) = run(&copy(&[src.join("d")], &dst), []);
+
+        assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
+        assert!(events.contains(&OperationEvent::ItemPartly { index: 0 }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_left_partway_by_a_failed_delete_is_partly_done() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().unwrap();
+        let d = dir.path().join("d");
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("a"), b"a").unwrap();
+        fs::write(d.join("sub").join("x"), b"x").unwrap();
+        fs::set_permissions(d.join("sub"), fs::Permissions::from_mode(0o555)).unwrap();
+
+        let (outcome, _, events) = run(&delete(std::slice::from_ref(&d)), []);
+        fs::set_permissions(d.join("sub"), fs::Permissions::from_mode(0o755)).unwrap();
+
+        // A user who can delete it anyway (root) has nothing to check.
+        if !matches!(outcome, Outcome::Failed { .. }) {
+            return;
+        }
+        assert_eq!(
+            events.last(),
+            Some(&OperationEvent::ItemPartly { index: 0 })
+        );
     }
 
     #[test]
@@ -1625,16 +1830,7 @@ mod tests {
         let events = Mutex::new(Vec::new());
         let report = |event| events.lock().unwrap().push(event);
         let nested = NestedArchives::default();
-        let mut worker = Worker {
-            owner_window: None,
-            nested: &nested,
-            replies: &replies,
-            report: &report,
-            policy: None,
-            done: 0,
-            skipped: 0,
-            last_progress: None,
-        };
+        let mut worker = Worker::new(None, &nested, &replies, &report);
 
         let complete = worker
             .transfer_item(&src.join("d"), &dst.join("d"), Transfer::MoveByCopy)
@@ -2041,16 +2237,7 @@ mod tests {
             events.lock().unwrap().push(event);
         };
         let nested = NestedArchives::default();
-        let mut worker = Worker {
-            owner_window: None,
-            nested: &nested,
-            replies: &replies,
-            report: &report,
-            policy: None,
-            done: 0,
-            skipped: 0,
-            last_progress: None,
-        };
+        let mut worker = Worker::new(None, &nested, &replies, &report);
         let outcome = worker.run(spec);
         let done = worker.done;
         (outcome, done, events.into_inner().unwrap())
@@ -2063,6 +2250,18 @@ mod tests {
             .pop_front()
             .expect("a conflict without a scripted reply");
         sender.send(reply).unwrap();
+    }
+
+    fn entry_fates(events: &[OperationEvent]) -> Vec<(usize, PathBuf, EntryFate)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                OperationEvent::Entry {
+                    item, path, fate, ..
+                } => Some((*item, path.clone(), fate.clone())),
+                _ => None,
+            })
+            .collect()
     }
 
     fn conflicts(events: &[OperationEvent]) -> usize {

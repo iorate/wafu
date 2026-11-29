@@ -8,8 +8,8 @@ use crate::error::IoError;
 use crate::external::CommandLine;
 use crate::location::{ArchiveFormat, ArchivePath, Location, Passwords};
 use crate::operation::{
-    ArchiveEntries, ArchiveOutput, OperationEvent, OperationKind, OperationSpec, Outcome, Reply,
-    Sources,
+    ArchiveEntries, ArchiveOutput, EntryFate, OperationEvent, OperationKind, OperationSpec,
+    Outcome, Reply, Sources,
 };
 use crate::path::normalize;
 use crate::test_support::{
@@ -775,8 +775,11 @@ fn copy_inside_an_archive_extracts_the_marked_entries_to_the_other_side() {
     harness.finish(Outcome::Completed { skipped: 0 });
 
     assert_eq!(
-        harness.log().last().map(String::as_str),
-        Some("Copied 2 items")
+        harness.log().last().cloned(),
+        Some(format!(
+            "Copied 1 of 2 items (b.txt) from a.zip:/ to {}",
+            shown_place(RIGHT)
+        ))
     );
     let effects = harness.take_effects();
     assert!(matches!(
@@ -787,22 +790,23 @@ fn copy_inside_an_archive_extracts_the_marked_entries_to_the_other_side() {
 }
 
 #[test]
-fn a_skipped_entry_is_logged_and_keeps_its_mark() {
+fn a_skipped_entry_is_logged_at_the_end_and_keeps_its_mark() {
     let mut harness = copying_inside();
 
-    harness.operation(OperationEvent::Skipped {
-        path: PathBuf::from("a.zip:/b.txt"),
-        error: IoError::new("the entry name is unsafe"),
+    harness.operation(OperationEvent::Entry {
+        item: 0,
+        path: PathBuf::from("b.txt"),
+        dest: PathBuf::from(RIGHT),
+        fate: EntryFate::Unwritable(IoError::new("the entry name is unsafe")),
     });
+    assert_eq!(harness.log(), Vec::<String>::new());
     harness.finish(Outcome::Completed { skipped: 1 });
 
-    let log = harness.log();
     assert_eq!(
-        log[log.len() - 2..],
-        [
-            "Skipped a.zip:/b.txt: the entry name is unsafe",
-            "Copied b.txt (1 skipped)",
-        ]
+        harness.log(),
+        [format!(
+            "Skipped b.txt from a.zip:/ to {RIGHT}: the entry name is unsafe"
+        )]
     );
     assert_eq!(harness.marks(Side::Left), ["b.txt"]);
 }
@@ -825,11 +829,16 @@ fn extract_unpacks_the_targets_into_the_other_side() {
     );
     assert_eq!(harness.view().popup.unwrap().title, "Extracting");
 
+    harness.operation(OperationEvent::ItemDone { index: 0 });
     harness.finish(Outcome::Completed { skipped: 0 });
 
     assert_eq!(
-        harness.log().last().map(String::as_str),
-        Some("Extracted a.zip")
+        harness.log().last().cloned(),
+        Some(format!(
+            "Extracted a.zip from {} to {}",
+            shown_place(LEFT),
+            shown_place(RIGHT)
+        ))
     );
 }
 
@@ -1057,11 +1066,39 @@ fn compress_asks_for_the_name_and_a_password_in_one_popup() {
     );
     assert_eq!(harness.view().popup.unwrap().title, "Compressing");
 
+    harness.operation(OperationEvent::Output {
+        path: path(RIGHT, "note.txt (2).zip"),
+        replace: false,
+    });
     harness.finish(Outcome::Completed { skipped: 0 });
 
     assert_eq!(
-        harness.log().last().map(String::as_str),
-        Some("Compressed note.txt")
+        harness.log().last().cloned(),
+        Some(format!(
+            "Compressed note.txt from {} to {}",
+            shown_place(LEFT),
+            path(RIGHT, "note.txt (2).zip").display()
+        ))
+    );
+}
+
+#[test]
+fn a_compression_whose_output_was_kept_names_the_output_asked_for() {
+    let mut harness = outside();
+    harness.press("Down");
+    harness.press("P");
+    harness.press("Enter");
+    assert!(harness.start_operation().is_some());
+
+    harness.finish(Outcome::Completed { skipped: 1 });
+
+    assert_eq!(
+        harness.log().last().cloned(),
+        Some(format!(
+            "Skipped note.txt from {} to {}: already exists",
+            shown_place(LEFT),
+            shown(RIGHT, "note.txt.zip")
+        ))
     );
 }
 
@@ -2011,9 +2048,11 @@ fn a_temporary_extraction_with_skipped_entries_starts_nothing() {
     harness.press("Down");
     harness.press("E");
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.operation(OperationEvent::Skipped {
-        path: path(TEMP, "b.txt"),
-        error: IoError::new("sparse entries are not supported"),
+    harness.operation(OperationEvent::Entry {
+        item: 0,
+        path: PathBuf::from("b.txt"),
+        dest: PathBuf::from(TEMP),
+        fate: EntryFate::Unwritable(IoError::new("sparse entries are not supported")),
     });
     harness.take_effects();
 
@@ -2026,8 +2065,11 @@ fn a_temporary_extraction_with_skipped_entries_starts_nothing() {
             .any(|effect| matches!(effect, Effect::Spawn { .. }))
     );
     assert_eq!(
-        harness.log().last().cloned(),
-        Some("Cannot edit a.zip:/b.txt: 1 entry was skipped".to_owned())
+        harness.log()[harness.log().len() - 2..],
+        [
+            "Skipped a.zip:/b.txt: sparse entries are not supported",
+            "Cannot edit a.zip:/b.txt: 1 entry was skipped",
+        ]
     );
 }
 
@@ -2080,10 +2122,12 @@ fn a_temporary_extraction_of_several_marked_entries_is_logged_with_their_number(
     harness.press("Space");
     harness.press("F9");
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    for name in ["docs", "b.txt"] {
-        harness.operation(OperationEvent::Skipped {
-            path: path(TEMP, name),
-            error: IoError::new("sparse entries are not supported"),
+    for (item, name) in ["docs", "b.txt"].into_iter().enumerate() {
+        harness.operation(OperationEvent::Entry {
+            item,
+            path: PathBuf::from(name),
+            dest: PathBuf::from(TEMP),
+            fate: EntryFate::Unwritable(IoError::new("sparse entries are not supported")),
         });
     }
 
@@ -2315,10 +2359,10 @@ fn copy_path_inside_an_archive_spells_the_path_through_the_archive() {
 
     harness.press("Ctrl+C");
 
-    assert_eq!(
-        harness.take_effects(),
-        vec![Effect::Clipboard("a.zip:/b.txt".to_owned())]
-    );
+    assert!(matches!(
+        harness.take_effects().as_slice(),
+        [Effect::Clipboard { text, .. }] if text == "a.zip:/b.txt"
+    ));
 }
 
 #[test]

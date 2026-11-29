@@ -14,6 +14,7 @@ use crate::history::History;
 use crate::key::{Key, KeyBase, NamedKey};
 use crate::listing::{SortKey, SortSpec};
 use crate::location::{ArchiveFormat, Location, Passwords};
+use crate::operation::Subject;
 use crate::pane::HistoryMove;
 use crate::path::resolve_input;
 use crate::preview::ENCODINGS;
@@ -616,10 +617,8 @@ impl ChoicePopup {
     /// Asks before deleting; the first answer deletes.
     #[must_use]
     pub fn delete_confirm(dir: PathBuf, names: Vec<OsString>) -> Self {
-        let message = match names.as_slice() {
-            [name] => name.to_string_lossy().into_owned(),
-            _ => format!("{} items", names.len()),
-        };
+        let shown: Vec<_> = names.iter().map(|name| name.to_string_lossy()).collect();
+        let message = Subject::all(shown.as_slice()).to_string();
         Self {
             kind: ChoiceKind::DeleteConfirm { dir, names },
             message,
@@ -1758,12 +1757,12 @@ mod tests {
     }
 
     #[test]
-    fn delete_confirm_names_a_single_entry_and_counts_several() {
+    fn delete_confirm_names_a_single_entry_and_lists_several() {
         let one = ChoicePopup::delete_confirm(PathBuf::from("/d"), vec!["a".into()]);
         let two = ChoicePopup::delete_confirm(PathBuf::from("/d"), vec!["a".into(), "b".into()]);
 
         assert_eq!(one.message, "a");
-        assert_eq!(two.message, "2 items");
+        assert_eq!(two.message, "2 items (a, b)");
         assert_eq!(one.cursor, 1);
     }
 
