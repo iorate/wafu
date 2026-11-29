@@ -4,7 +4,9 @@ use crate::app::{Effect, MouseInput, Msg, Side};
 use crate::entry::Entry;
 use crate::error::IoError;
 use crate::location::Location;
-use crate::operation::{OperationEvent, OperationKind, OperationSpec, Outcome, Renames, Sources};
+use crate::operation::{
+    FailedOn, OperationEvent, OperationKind, OperationSpec, Outcome, Renames, Sources,
+};
 use crate::popup::Popup;
 use crate::test_support::{Harness, LEFT, RIGHT, dir, file, path, shown_place};
 use crate::view::InputField;
@@ -65,8 +67,6 @@ fn a_batch_rename_with_a_target_whose_name_is_not_utf8_is_refused() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    use crate::test_support::shown;
-
     let mut harness = Harness::start(LEFT, RIGHT);
     harness.load(
         Side::Left,
@@ -89,8 +89,8 @@ fn a_batch_rename_with_a_target_whose_name_is_not_utf8_is_refused() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot rename {}: the name is not valid UTF-8",
-            shown(LEFT, "b\u{fffd}")
+            "Cannot run rename_replace: b\u{fffd} in {} has a name that is not valid UTF-8",
+            shown_place(LEFT)
         ))
     );
 }
@@ -259,17 +259,14 @@ fn a_broken_cycle_unmarks_its_items_and_names_the_one_left_under_a_temporary_nam
         left: 0,
         temp: "wafu-rename-0.tmp".to_owned(),
     });
-    harness.finish(Outcome::Failed {
-        path: path(LEFT, "2"),
-        error: IoError::new("busy"),
-    });
+    harness.finish(failed(1));
 
     assert_eq!(harness.marks(Side::Left), ["3"]);
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot rename {}: busy (1 left as wafu-rename-0.tmp)",
-            path(LEFT, "2").display()
+            "Cannot rename 2 \u{2192} 3 in {}: busy (1 left as wafu-rename-0.tmp)",
+            shown_place(LEFT)
         ))
     );
 }
@@ -280,10 +277,7 @@ fn the_cursor_follows_its_item_to_the_new_name_even_when_the_rest_fails() {
     assert_eq!(harness.cursor_name(Side::Left), "c1");
     harness.operation(OperationEvent::ItemDone { index: 1 });
 
-    harness.finish(Outcome::Failed {
-        path: path(LEFT, "a1"),
-        error: IoError::new("busy"),
-    });
+    harness.finish(failed(0));
     harness.load(Side::Left, vec![file("a1"), file("b"), file("c2")]);
 
     assert_eq!(harness.cursor_name(Side::Left), "c2");
@@ -334,10 +328,7 @@ fn the_cursor_stays_on_an_item_that_was_not_renamed() {
     harness.edit("{2}");
     harness.press("Enter");
 
-    harness.finish(Outcome::Failed {
-        path: path(LEFT, "2"),
-        error: IoError::new("busy"),
-    });
+    harness.finish(failed(1));
     harness.load(Side::Left, vec![file("1"), file("2")]);
 
     assert_eq!(harness.cursor_name(Side::Left), "1");
@@ -578,4 +569,12 @@ fn top(harness: &Harness) -> usize {
 
 fn lines(harness: &Harness) -> Vec<crate::view::PopupLine> {
     harness.view().popup.unwrap().lines.unwrap().shown
+}
+
+fn failed(index: usize) -> Outcome {
+    Outcome::Failed {
+        on: FailedOn::Item(index),
+        at_destination: false,
+        error: IoError::new("busy"),
+    }
 }

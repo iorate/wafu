@@ -957,6 +957,17 @@ pub(super) fn link_in_archive<'a>(
     })
 }
 
+pub(super) fn links_in_archive<'a>(
+    location: &Location,
+    entries: impl IntoIterator<Item = &'a Entry>,
+) -> Vec<String> {
+    entries
+        .into_iter()
+        .filter(|entry| is_link_in_archive(location, entry.kind))
+        .map(|entry| entry.name.to_string_lossy().into_owned())
+        .collect()
+}
+
 // Whether a resolve of the pane's base found it where it is: the directory
 // itself, or, inside an archive, the archive file in its directory.
 fn still_here(location: &Location, dir: &Path, file: Option<&OsStr>) -> bool {

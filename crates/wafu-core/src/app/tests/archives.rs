@@ -8,8 +8,8 @@ use crate::error::IoError;
 use crate::external::CommandLine;
 use crate::location::{ArchiveFormat, ArchivePath, Location, Passwords};
 use crate::operation::{
-    ArchiveEntries, ArchiveOutput, EntryFate, OperationEvent, OperationKind, OperationSpec,
-    Outcome, Reply, Sources,
+    ArchiveEntries, ArchiveOutput, EntryFate, FailedOn, OperationEvent, OperationKind,
+    OperationSpec, Outcome, Reply, Sources,
 };
 use crate::path::normalize;
 use crate::test_support::{
@@ -739,10 +739,10 @@ fn nothing_can_be_sent_into_an_archive_on_the_other_side() {
     assert_eq!(
         harness.log(),
         [
-            "Cannot copy: the other pane is inside an archive",
-            "Cannot move: the other pane is inside an archive",
-            "Cannot extract: the other pane is inside an archive",
-            "Cannot compress: the other pane is inside an archive",
+            "Cannot run copy: the other pane is inside an archive",
+            "Cannot run move: the other pane is inside an archive",
+            "Cannot run extract: the other pane is inside an archive",
+            "Cannot run compress: the other pane is inside an archive",
         ]
     );
 }
@@ -1139,7 +1139,8 @@ fn compress_refuses_a_name_whose_extension_names_no_format() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot compress to {}: unknown archive format",
+            "Cannot compress note.txt from {} to {}: unknown archive format",
+            shown_place(LEFT),
             shown(RIGHT, "backup.bak")
         ))
     );
@@ -1159,7 +1160,8 @@ fn compress_refuses_a_name_that_is_a_path() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot compress to {}: contains a separator",
+            "Cannot compress note.txt from {} to {}: contains a separator",
+            shown_place(LEFT),
             path(&shown_place(RIGHT), "../backup.zip").display()
         ))
     );
@@ -1202,7 +1204,8 @@ fn compress_refuses_a_password_for_a_tar() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot compress to {}: only zip takes a password",
+            "Cannot compress note.txt from {} to {}: only zip takes a password",
+            shown_place(LEFT),
             shown(RIGHT, "backup.tar.gz")
         ))
     );
@@ -1618,6 +1621,27 @@ fn open_with_os_inside_an_archive_extracts_the_cursor_entry() {
 }
 
 #[test]
+fn an_extracted_entry_that_cannot_be_opened_is_named_where_it_is_in_the_archive() {
+    let mut harness = inside();
+    harness.press("Down");
+    harness.press("Down");
+    harness.press("Space");
+    harness.press("Ctrl+Enter");
+    harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
+    harness.finish(Outcome::Completed { skipped: 0 });
+
+    harness.send(Msg::Io(IoEvent::Opened {
+        path: path(TEMP, "inner.zip"),
+        error: Some(IoError::new("no application")),
+    }));
+
+    assert_eq!(
+        harness.log().last().map(String::as_str),
+        Some("Cannot open a.zip:/inner.zip: no application")
+    );
+}
+
+#[test]
 fn open_with_os_on_the_parent_row_of_an_archive_root_opens_the_archive_file() {
     let mut harness = inside();
     harness.press("Down");
@@ -1960,7 +1984,9 @@ fn an_external_command_on_a_link_inside_an_archive_is_refused() {
         harness.log(),
         [
             "Reloaded config".to_owned(),
-            "Cannot run a command on a.zip:/link.txt: a link inside an archive leads nowhere until extracted".to_owned(),
+            "Cannot run $view: link.txt in a.zip:/ is a link inside an archive, \
+             which leads nowhere until extracted"
+                .to_owned(),
         ]
     );
     assert_eq!(harness.take_effects(), vec![]);
@@ -1986,7 +2012,9 @@ fn an_external_command_with_a_link_among_the_marks_inside_an_archive_is_refused_
         harness.log(),
         [
             "Reloaded config".to_owned(),
-            "Cannot run a command on a.zip:/link.txt: a link inside an archive leads nowhere until extracted".to_owned(),
+            "Cannot run $view: link.txt in a.zip:/ is a link inside an archive, \
+             which leads nowhere until extracted"
+                .to_owned(),
         ]
     );
     assert_eq!(harness.take_effects(), vec![]);
@@ -2025,7 +2053,12 @@ fn a_failed_temporary_extraction_starts_nothing() {
     harness.take_effects();
 
     harness.finish(Outcome::Failed {
-        path: path(TEMP, "b.txt"),
+        on: FailedOn::Entry {
+            item: 0,
+            path: PathBuf::from("b.txt"),
+            dest: PathBuf::from(TEMP),
+        },
+        at_destination: true,
         error: IoError::new("disk full"),
     });
 
@@ -2037,7 +2070,7 @@ fn a_failed_temporary_extraction_starts_nothing() {
     );
     assert_eq!(
         harness.log().last().cloned(),
-        Some("Cannot edit a.zip:/b.txt: disk full".to_owned())
+        Some("Cannot edit a.zip:/b.txt: disk full in the temporary directory".to_owned())
     );
 }
 
@@ -2075,11 +2108,23 @@ fn a_temporary_extraction_with_skipped_entries_starts_nothing() {
 
 #[test]
 fn a_temporary_extraction_that_ends_without_starting_is_logged_as_the_command() {
-    for (key, cancelled, verb) in [
-        ("Ctrl+Enter", "Open cancelled", "open"),
-        ("Shift+Enter", "Open cancelled", "open"),
-        ("X", "Run cancelled", "run"),
-        ("F9", "Command cancelled", "run a command on"),
+    for (key, cancelled, failed) in [
+        (
+            "Ctrl+Enter",
+            "Open cancelled",
+            "Cannot open a.zip:/b.txt: broken",
+        ),
+        (
+            "Shift+Enter",
+            "Open cancelled",
+            "Cannot open a.zip:/b.txt: broken",
+        ),
+        ("X", "Run cancelled", "Cannot run a.zip:/b.txt: broken"),
+        (
+            "F9",
+            "Command cancelled",
+            "Cannot start $view on b.txt in a.zip:/: broken",
+        ),
     ] {
         for cancel in [true, false] {
             let mut harness = outside();
@@ -2099,10 +2144,11 @@ fn a_temporary_extraction_that_ends_without_starting_is_logged_as_the_command() 
                 cancelled.to_owned()
             } else {
                 harness.finish(Outcome::Failed {
-                    path: path(TEMP, "b.txt"),
-                    error: IoError::new("disk full"),
+                    on: FailedOn::Whole,
+                    at_destination: false,
+                    error: IoError::new("broken"),
                 });
-                format!("Cannot {verb} a.zip:/b.txt: disk full")
+                failed.to_owned()
             };
 
             assert_eq!(harness.log().last(), Some(&expected), "{key}");
@@ -2135,7 +2181,7 @@ fn a_temporary_extraction_of_several_marked_entries_is_logged_with_their_number(
 
     assert_eq!(
         harness.log().last().map(String::as_str),
-        Some("Cannot run a command on 2 items: 2 entries were skipped")
+        Some("Cannot start $view on 2 items (docs, b.txt) in a.zip:/: 2 entries were skipped")
     );
 }
 
@@ -2389,7 +2435,7 @@ fn paste_files_is_refused_inside_an_archive() {
     assert_eq!(harness.take_effects(), vec![]);
     assert_eq!(
         harness.log(),
-        ["Cannot paste: the pane is inside an archive"]
+        ["Cannot run paste_files: the pane is inside an archive"]
     );
 }
 

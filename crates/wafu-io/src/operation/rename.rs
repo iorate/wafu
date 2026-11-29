@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use wafu_core::{OperationEvent, Renames, nfc};
+use wafu_core::{FailedOn, OperationEvent, Renames, nfc};
 
-use super::{Stop, Worker, fail};
+use super::{Failure, Stop, Worker, fail};
 use crate::fs_ops::{already_exists, is_taken, rename};
 
 impl Worker<'_> {
@@ -25,7 +25,7 @@ impl Worker<'_> {
 
     fn rename_one(&mut self, renames: &Renames, index: usize) -> Result<(), Stop> {
         let (old, new) = &renames.pairs[index];
-        self.rename_entry(&renames.dir.join(old), &renames.dir.join(new))?;
+        self.rename_entry(index, &renames.dir.join(old), &renames.dir.join(new))?;
         self.done += 1;
         (self.report)(OperationEvent::ItemDone { index });
         Ok(())
@@ -42,7 +42,11 @@ impl Worker<'_> {
         let first = cycle[0];
         let temp = temp_name(&renames.dir, taken);
         let temp_path = renames.dir.join(&temp);
-        self.rename_entry(&renames.dir.join(&renames.pairs[first].0), &temp_path)?;
+        self.rename_entry(
+            first,
+            &renames.dir.join(&renames.pairs[first].0),
+            &temp_path,
+        )?;
         if let Err(stop) = self.rename_rest(renames, cycle, &temp_path) {
             (self.report)(OperationEvent::CycleBroken {
                 cycle: cycle.to_vec(),
@@ -66,17 +70,17 @@ impl Worker<'_> {
         let dir = &renames.dir;
         for &index in cycle[1..].iter().rev() {
             let (old, new) = &renames.pairs[index];
-            self.rename_entry(&dir.join(old), &dir.join(new))?;
+            self.rename_entry(index, &dir.join(old), &dir.join(new))?;
             self.done += 1;
         }
-        self.rename_entry(temp_path, &dir.join(&renames.pairs[cycle[0]].1))?;
+        self.rename_entry(cycle[0], temp_path, &dir.join(&renames.pairs[cycle[0]].1))?;
         self.done += 1;
         Ok(())
     }
 
-    fn rename_entry(&mut self, from: &Path, to: &Path) -> Result<(), Stop> {
+    fn rename_entry(&mut self, index: usize, from: &Path, to: &Path) -> Result<(), Stop> {
         self.report_progress(from);
-        rename(from, to).map_err(fail(from))
+        rename(from, to).map_err(|error| fail(from)(error).on(|_| FailedOn::Item(index)))
     }
 }
 
@@ -105,14 +109,13 @@ fn blockers(pairs: &[(String, String)]) -> Vec<Option<usize>> {
 }
 
 fn check(renames: &Renames, blockers: &[Option<usize>]) -> Result<(), Stop> {
-    for ((old, new), blocker) in renames.pairs.iter().zip(blockers) {
+    for (index, ((old, new), blocker)) in renames.pairs.iter().zip(blockers).enumerate() {
         let from = renames.dir.join(old);
-        fs::symlink_metadata(&from).map_err(fail(&from))?;
+        let of_pair = |stop: Stop| stop.on(|_| FailedOn::Item(index));
+        fs::symlink_metadata(&from).map_err(|error| of_pair(fail(&from)(error)))?;
         if blocker.is_none() && is_taken(&from, &renames.dir.join(new)) {
-            return Err(Stop::Failed {
-                path: from,
-                error: already_exists(),
-            });
+            let failure = Failure::new(&from, already_exists(), false);
+            return Err(of_pair(Stop::Failed(failure)));
         }
     }
     Ok(())
@@ -189,10 +192,10 @@ mod tests {
 
         let (outcome, _) = run(&dir, &[("a", "x"), ("missing", "y")], |_| None);
 
-        let Outcome::Failed { path, .. } = outcome else {
+        let Outcome::Failed { on, .. } = outcome else {
             panic!("expected a failure, got {outcome:?}");
         };
-        assert_eq!(path, dir.path().join("missing"));
+        assert_eq!(on, FailedOn::Item(1));
         assert_eq!(names(&dir), ["a"]);
     }
 
@@ -202,10 +205,10 @@ mod tests {
 
         let (outcome, _) = run(&dir, &[("a", "x"), ("b", "c")], |_| None);
 
-        let Outcome::Failed { path, error } = outcome else {
+        let Outcome::Failed { on, error, .. } = outcome else {
             panic!("expected a failure, got {outcome:?}");
         };
-        assert_eq!(path, dir.path().join("b"));
+        assert_eq!(on, FailedOn::Item(1));
         assert_eq!(error.to_string(), "already exists");
         assert_eq!(names(&dir), ["a", "b", "c"]);
     }
@@ -219,10 +222,10 @@ mod tests {
 
         let (outcome, _) = run(&dir, &[("a", "x"), ("b", "link")], |_| None);
 
-        let Outcome::Failed { path, error } = outcome else {
+        let Outcome::Failed { on, error, .. } = outcome else {
             panic!("expected a failure, got {outcome:?}");
         };
-        assert_eq!(path, dir.path().join("b"));
+        assert_eq!(on, FailedOn::Item(1));
         assert_eq!(error.to_string(), "already exists");
         assert!(dir.path().join("a").exists());
     }
@@ -310,10 +313,10 @@ mod tests {
         // is renamed to `a` before `b` fails.
         let result = worker.rename_cycle(&renames, &new_names(&renames), &[0, 1, 2]);
 
-        let Err(Stop::Failed { path, .. }) = result else {
+        let Err(Stop::Failed(failure)) = result else {
             panic!("expected a failure");
         };
-        assert_eq!(path, dir.path().join("b"));
+        assert_eq!(failure.on, Some(FailedOn::Item(1)));
         assert_eq!(content(&dir, "wafu-rename-2.tmp"), "a");
         assert_eq!(content(&dir, "a"), "c");
         let events = events.into_inner().unwrap();
@@ -346,7 +349,7 @@ mod tests {
 
         let result = worker.rename_cycle(&renames, &new_names(&renames), &[0, 1]);
 
-        assert!(matches!(result, Err(Stop::Failed { .. })));
+        assert!(matches!(result, Err(Stop::Failed(_))));
         assert!(
             !events
                 .into_inner()
@@ -365,10 +368,10 @@ mod tests {
         // the file system, so renaming to it fails.
         let (outcome, events) = run(&dir, &[("a", "x"), ("b", "y\0"), ("c", "z")], |_| None);
 
-        let Outcome::Failed { path, .. } = outcome else {
+        let Outcome::Failed { on, .. } = outcome else {
             panic!("expected a failure, got {outcome:?}");
         };
-        assert_eq!(path, dir.path().join("b"));
+        assert_eq!(on, FailedOn::Item(1));
         assert_eq!(names(&dir), ["b", "c", "x"]);
         assert_eq!(items_done(&events), [0]);
     }

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -566,6 +567,9 @@ pub struct App {
     // starts with a sensible page size.
     preview_rows: usize,
     operation: Option<operations::Operation>,
+    // Entries extracted to be opened with the OS, by their temporary path,
+    // so that a failure to open one names it where it is in the archive.
+    opened_entries: HashMap<PathBuf, String>,
     // A file made for `new_text`, to open in the editor once it exists.
     edit_after_create: Option<(PathBuf, PathBuf)>,
     // Programs to start once the login shell's environment is known, so that
@@ -605,6 +609,7 @@ impl App {
             preview: None,
             preview_rows: 1,
             operation: None,
+            opened_entries: HashMap::new(),
             edit_after_create: None,
             held_spawns: None,
             split_percent: 50,
@@ -922,6 +927,15 @@ impl App {
         }
     }
 
+    fn clipboard_set(&mut self, what: String, error: Option<IoError>) {
+        match error {
+            Some(source) => self
+                .log
+                .push(AppError::ClipboardFailed { what, source }.to_string()),
+            None => self.log.push(format!("Copied {what} to the clipboard")),
+        }
+    }
+
     fn io_event(&mut self, event: IoEvent, effects: &mut Vec<Effect>) {
         match event {
             IoEvent::DirLoaded {
@@ -966,38 +980,18 @@ impl App {
                 self.changed(change, error, effects);
             }
             IoEvent::ClipboardSet { about, error } => {
-                if let Some(source) = error {
-                    self.log
-                        .push(AppError::ClipboardFailed { source }.to_string());
-                } else {
-                    self.log.push(clipboard_line(&about));
-                }
+                self.clipboard_set(clipboard_text(&about), error);
             }
             IoEvent::ClipboardFilesSet { paths, error } => {
-                if let Some(source) = error {
-                    self.log
-                        .push(AppError::ClipboardFailed { source }.to_string());
-                } else {
-                    let names: Vec<_> = paths
-                        .iter()
-                        .map(|path| path.file_name().unwrap_or_default().to_string_lossy())
-                        .collect();
-                    let dir = paths
-                        .first()
-                        .and_then(|path| path.parent())
-                        .unwrap_or(Path::new(""));
-                    self.log.push(format!(
-                        "Copied {} from {} to the clipboard",
-                        Subject::all(names.as_slice()),
-                        dir.display()
-                    ));
-                }
+                self.clipboard_set(files_from(&paths), error);
             }
             IoEvent::ClipboardFilesRead { dest, result } => {
                 self.clipboard_files_read(dest, result, effects);
             }
             IoEvent::Opened { path, error } => {
+                let shown = self.opened_entries.remove(&path);
                 if let Some(source) = error {
+                    let path = shown.map_or(path, PathBuf::from);
                     self.log
                         .push(AppError::OpenFailed { path, source }.to_string());
                 }
@@ -1010,10 +1004,7 @@ impl App {
             }
             IoEvent::DragFinished { paths, error } => {
                 if let Some(source) = error {
-                    let target = match paths.as_slice() {
-                        [path] => path.display().to_string(),
-                        paths => format!("{} items", paths.len()),
-                    };
+                    let target = files_from(&paths);
                     self.log
                         .push(AppError::DragFailed { target, source }.to_string());
                 }
@@ -1047,14 +1038,14 @@ impl Default for App {
     }
 }
 
-fn clipboard_line(about: &ClipboardText) -> String {
+fn clipboard_text(about: &ClipboardText) -> String {
     let ClipboardText::Entries {
         location,
         names,
         paths,
     } = about
     else {
-        return "Copied the log to the clipboard".to_owned();
+        return "the log".to_owned();
     };
     let what = match (paths, names.len()) {
         (true, 1) => "path",
@@ -1064,7 +1055,20 @@ fn clipboard_line(about: &ClipboardText) -> String {
     };
     let names: Vec<_> = names.iter().map(|name| name.to_string_lossy()).collect();
     format!(
-        "Copied the {what} of {} in {location} to the clipboard",
+        "the {what} of {} in {location}",
         Subject::all(names.as_slice())
     )
+}
+
+// Files handed to another application, all from one directory.
+fn files_from(paths: &[PathBuf]) -> String {
+    let names: Vec<_> = paths
+        .iter()
+        .map(|path| path.file_name().unwrap_or_default().to_string_lossy())
+        .collect();
+    let dir = paths
+        .first()
+        .and_then(|path| path.parent())
+        .unwrap_or(Path::new(""));
+    format!("{} from {}", Subject::all(names.as_slice()), dir.display())
 }

@@ -54,7 +54,7 @@ pub use filter::Filter;
 pub use key::KeyInput;
 pub use location::{ArchiveFormat, ArchivePath, Location, OuterArchive, Passwords};
 pub use operation::{
-    ArchiveEntries, ArchiveOutput, EntryFate, FindQuery, OperationEvent, OperationKind,
+    ArchiveEntries, ArchiveOutput, EntryFate, FailedOn, FindQuery, OperationEvent, OperationKind,
     OperationSpec, Outcome, Renames, Reply, Sources,
 };
 pub use pane::{DrivePurpose, RequestId};
