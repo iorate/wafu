@@ -1943,6 +1943,16 @@ command_line = ""
     }
 
     #[test]
+    fn a_warning_about_two_spellings_of_a_key_names_the_file_of_those_spellings() {
+        let diagnostics = over_base(
+            "[keys.filelist]\n\"Ctrl+A\" = \"copy\"\n\"ctrl+a\" = \"move\"\n",
+            "[keys.filelist]\n\"B\" = \"copy\"\n",
+        );
+
+        assert_eq!(files(&diagnostics), [(Path::new(BASE), "keys.filelist")]);
+    }
+
+    #[test]
     fn a_warning_inside_an_array_names_the_file_of_the_array() {
         let diagnostics = over_base("[[bookmarks]]\nname = \"a\"\n", "[log]\nmax_lines = 5\n");
 
