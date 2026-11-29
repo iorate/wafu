@@ -94,6 +94,23 @@ pub(crate) fn normalize(path: &Path) -> PathBuf {
     PathBuf::from(result)
 }
 
+// A Windows path in the form `cygpath -m` gives. A verbatim path loses its
+// prefix, since forward slashes do not separate after `\\?\`; one that has
+// no other spelling, like a volume GUID path, stays as it is.
+pub(crate) fn with_slashes(path: &str) -> String {
+    let plain = if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        if rest.as_bytes().get(1) != Some(&b':') {
+            return path.to_owned();
+        }
+        rest.to_owned()
+    } else {
+        path.to_owned()
+    };
+    plain.replace('\\', "/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,5 +261,17 @@ mod tests {
     fn normalize_gives_a_drive_without_a_root_its_root() {
         assert_eq!(normalize(Path::new("D:")), PathBuf::from(r"D:\"));
         assert_eq!(normalize(Path::new("D:foo")), PathBuf::from(r"D:\foo"));
+    }
+
+    #[test]
+    fn with_slashes_writes_windows_paths_as_cygpath_does() {
+        for (path, expected) in [
+            (r"C:\Users\me\a.txt", "C:/Users/me/a.txt"),
+            (r"\\?\C:\Users\me\a.txt", "C:/Users/me/a.txt"),
+            (r"\\?\UNC\server\share\a.txt", "//server/share/a.txt"),
+            (r"\\?\Volume{0}\a.txt", r"\\?\Volume{0}\a.txt"),
+        ] {
+            assert_eq!(with_slashes(path), expected, "{path}");
+        }
     }
 }

@@ -55,6 +55,12 @@ pub(super) const FILELIST: &[Setting<FileListConfig>] = &[
         "`copy`, `move`, `delete`, and `trash` act only on marked items, never on the cursor item alone."
     ),
     setting!(
+        "copy_path_uses_slashes",
+        Bool,
+        copy_path_uses_slashes,
+        "Windows: `copy_path` writes paths with forward slashes (`C:/path/to/file`)."
+    ),
+    setting!(
         "search_match",
         Choice::<SearchMatch>::NEW,
         search_match,

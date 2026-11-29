@@ -2100,6 +2100,41 @@ fn copy_path_on_the_parent_row_copies_the_directory_itself() {
 }
 
 #[test]
+fn copy_path_uses_slashes_on_windows_when_configured() {
+    let mut harness = windows_with(file("a"));
+
+    harness.press("Shift+Y");
+    assert!(matches!(
+        harness.take_effects().as_slice(),
+        [Effect::Clipboard { text, .. }] if *text == shown(WIN_LEFT, "a")
+    ));
+
+    harness.config("[filelist]\ncopy_path_uses_slashes = true\n");
+    harness.take_effects();
+    harness.press("Shift+Y");
+    assert!(matches!(
+        harness.take_effects().as_slice(),
+        [Effect::Clipboard { text, .. }] if text == "C:/Users/me/a"
+    ));
+}
+
+#[test]
+fn copy_path_keeps_backslashes_off_windows() {
+    let mut harness = Harness::start(LEFT, RIGHT);
+    harness.load(Side::Left, vec![file("a\\b")]);
+    harness.press("Down");
+    harness.config("[filelist]\ncopy_path_uses_slashes = true\n");
+    harness.take_effects();
+
+    harness.press("Shift+Y");
+
+    assert!(matches!(
+        harness.take_effects().as_slice(),
+        [Effect::Clipboard { text, .. }] if *text == shown(LEFT, "a\\b")
+    ));
+}
+
+#[test]
 fn shell_menu_is_windows_only() {
     let mut harness = three_files();
     harness.config("[keys.filelist]\n\"\\\\\" = \"shell_menu\"\n");

@@ -16,6 +16,7 @@ use crate::operation::{
     OperationLog, OperationSpec, Outcome, Renames, Reply, Sources, TempUse,
 };
 use crate::pane::{HistoryMove, Targets};
+use crate::path::with_slashes;
 use crate::popup::{
     ChoiceKind, ChoicePopup, ConflictPopup, InputKind, InputPopup, ListPopup, PasswordPurpose,
     Popup, RenameMode, RenamePopup,
@@ -955,14 +956,18 @@ impl App {
         let Some(targets) = self.active_pane().targets() else {
             return;
         };
+        // Elsewhere a backslash is a character of a name, not a separator.
+        let slashes = self.os == Os::Windows && self.config.filelist.copy_path_uses_slashes;
         let lines: Vec<String> = targets
             .entries
             .iter()
             .map(|entry| {
-                if full_paths {
-                    targets.location.child_display(&entry.name)
-                } else {
+                if !full_paths {
                     entry.name.to_string_lossy().into_owned()
+                } else if slashes {
+                    with_slashes(&targets.location.child_display(&entry.name))
+                } else {
+                    targets.location.child_display(&entry.name)
                 }
             })
             .collect();
