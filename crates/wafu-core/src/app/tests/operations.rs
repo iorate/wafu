@@ -2545,10 +2545,7 @@ fn a_paste_keeps_the_marks_of_the_pane_and_reads_again_only_where_it_pasted() {
     assert_eq!(harness.marks(Side::Left), ["a"]);
     assert_eq!(
         harness.log(),
-        [format!(
-            "Pasted 1 of 2 items (a) from {RIGHT} to {}",
-            shown_place(LEFT)
-        )]
+        [format!("Pasted 1 of 2 items (a) from {RIGHT} to {LEFT}")]
     );
     assert!(matches!(
         harness.take_effects().as_slice(),
