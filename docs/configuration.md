@@ -39,6 +39,7 @@ A relative path is taken from the directory of the file that names it.
 | `new_text_creates_file` | true or false | `true` | `new_text` creates the file before opening it in the editor. |
 | `extract_creates_dir` | true or false | `true` | `extract` and `extract_here` put the contents in a directory named after the archive. |
 | `require_marks` | true or false | `true` | `copy`, `move`, `delete`, and `trash` act only on marked items, never on the cursor item alone. |
+| `copy_path_uses_slashes` | true or false | `false` | Windows: `copy_path` writes paths with forward slashes (`C:/path/to/file`). |
 | `search_match` | anywhere or start | `"anywhere"` | Where in a name `search` finds the text: `"anywhere"` or `"start"` (only at the start of a name). |
 | `size_format` | plain, comma, or human | `"plain"` | How the file list's size column writes sizes: `"plain"` (`1234567`), `"comma"` (`1,234,567`), or `"human"` (`1.2M`). |
 | `size_digits` | an integer from 5 to 20 | `9` | How many digits the size column holds with `"plain"` and `"comma"`. A size with more digits is written as with `"human"`. With `"human"`, the column always holds five characters. |

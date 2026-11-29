@@ -70,6 +70,7 @@ pub struct FileListConfig {
     pub new_text_creates_file: bool,
     pub extract_creates_dir: bool,
     pub require_marks: bool,
+    pub copy_path_uses_slashes: bool,
     pub search_match: SearchMatch,
     pub size_format: SizeFormat,
     /// How many digits the size column holds in `Plain` and `Comma`.
@@ -382,6 +383,7 @@ impl Config {
                 new_text_creates_file: true,
                 extract_creates_dir: true,
                 require_marks: true,
+                copy_path_uses_slashes: false,
                 search_match: SearchMatch::Anywhere,
                 size_format: SizeFormat::Plain,
                 size_digits: 9,
