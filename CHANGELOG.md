@@ -1,5 +1,17 @@
 # wafu
 
+## 0.6.0
+
+### Minor Changes
+
+- Log lines now say where an operation's items were and where they went, and list the items by name. An operation that was stopped or had conflicts also logs which entries were skipped, replaced, or renamed and which items it finished. The delete confirmation lists the items too.
+
+- Log lines for failures and refusals now have the same shape as the lines for successes: they name the entry that failed, where it was, and where it was going, and say when the failure was at the destination. A command refused because of particular items lists all of them. The lines for a cancelled trash, extraction, compression, and opening now read `Move to the trash cancelled`, `Extraction cancelled`, `Compression cancelled`, and `Opening cancelled`.
+
+- Add the `copy_path_uses_slashes` setting, which makes `copy_path` write paths with forward slashes (`C:/path/to/file`) on Windows.
+
+- Log lines for a program that failed to start or exited abnormally now show its command line, and a program run on entries extracted from an archive is marked with where they came from. Configuration warnings and the reload line name the file, and trash and watch failures give only the error of the operating system where there is one.
+
 ## 0.5.0
 
 ### Minor Changes
