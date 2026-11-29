@@ -913,7 +913,7 @@ fn mark_compare_without_a_location_on_the_other_pane_is_logged() {
     assert_eq!(harness.popup(), None);
     assert_eq!(
         harness.log(),
-        ["Cannot compare: the other pane has no location"]
+        ["Cannot run mark_compare: the other pane has no location"]
     );
 }
 

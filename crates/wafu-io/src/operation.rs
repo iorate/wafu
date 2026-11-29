@@ -7,7 +7,8 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use wafu_core::{
-    EntryFate, IoError, OperationEvent, OperationKind, OperationSpec, Outcome, Reply, Sources,
+    EntryFate, FailedOn, IoError, OperationEvent, OperationKind, OperationSpec, Outcome, Reply,
+    Sources,
 };
 
 use crate::archive::NestedArchives;
@@ -107,9 +108,10 @@ impl Worker<'_> {
                 skipped: self.skipped,
             },
             Err(Stop::Cancelled) => Outcome::Cancelled,
-            Err(Stop::Failed { path, error } | Stop::Entry { path, error }) => Outcome::Failed {
-                path,
-                error: IoError::new(error.to_string()),
+            Err(Stop::Failed(failure) | Stop::Entry(failure)) => Outcome::Failed {
+                on: failure.on.unwrap_or(FailedOn::Whole),
+                at_destination: failure.at_destination,
+                error: IoError::new(failure.error.to_string()),
             },
         }
     }
@@ -168,7 +170,13 @@ impl Worker<'_> {
                 }
             };
             self.item_left(index, matches!(step, Ok(true)), changed);
-            step?;
+            step.map_err(|stop| {
+                stop.on(|failure| FailedOn::Entry {
+                    item: index,
+                    path: self.relative(&failure.path),
+                    dest: self.dest.clone(),
+                })
+            })?;
         }
         Ok(())
     }
@@ -263,10 +271,10 @@ impl Worker<'_> {
                 ));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir(dst).map_err(fail(src))?;
+                fs::create_dir(dst).map_err(fail_dest(src))?;
             }
             Err(error) => {
-                return Err(fail(src)(error));
+                return Err(fail_dest(src)(error));
             }
         }
         let mut complete = true;
@@ -336,13 +344,13 @@ impl Worker<'_> {
     ) -> Step {
         if dst.replace {
             let temp = temp_beside(&dst.path, |path| make_symlink(target, src, path))
-                .map_err(fail(src))?;
+                .map_err(fail_dest(src))?;
             if let Err(error) = replace(&temp, &dst.path) {
                 let _ = remove_file(&temp);
-                return Err(fail(src)(error));
+                return Err(fail_dest(src)(error));
             }
         } else {
-            make_symlink(target, src, &dst.path).map_err(fail(src))?;
+            make_symlink(target, src, &dst.path).map_err(fail_dest(src))?;
         }
         self.changed += 1;
         self.report_settled(src, dst);
@@ -380,7 +388,7 @@ impl Worker<'_> {
                     }));
                 }
                 Err(error) => {
-                    return Err(fail(src)(error));
+                    return Err(fail_dest(src)(error));
                 }
             };
             if existing.is_dir() {
@@ -454,7 +462,7 @@ impl Worker<'_> {
     // Copies the contents in chunks, checking for a cancellation between them.
     fn write_file(&mut self, src: &Path, dst: &Path) -> Result<(), Stop> {
         let mut reader = File::open(src).map_err(fail(src))?;
-        let mut writer = File::create(dst).map_err(fail(src))?;
+        let mut writer = File::create(dst).map_err(fail_dest(src))?;
         let mut buffer = vec![0; CHUNK_SIZE];
         loop {
             self.check_cancel()?;
@@ -462,9 +470,9 @@ impl Worker<'_> {
             if read == 0 {
                 break;
             }
-            writer.write_all(&buffer[..read]).map_err(fail(src))?;
+            writer.write_all(&buffer[..read]).map_err(fail_dest(src))?;
         }
-        writer.flush().map_err(fail(src))?;
+        writer.flush().map_err(fail_dest(src))?;
         Ok(())
     }
 
@@ -486,7 +494,7 @@ impl Worker<'_> {
                 return self.move_to(src, &dst, &meta);
             }
             Err(error) => {
-                return Err(fail(src)(error));
+                return Err(fail_dest(src)(error));
             }
         };
         if meta.is_dir() && existing.is_dir() {
@@ -720,18 +728,53 @@ enum Policy {
 // Why an operation stops early.
 enum Stop {
     Cancelled,
-    Failed { path: PathBuf, error: io::Error },
+    Failed(Failure),
     // Only this item cannot be written. Extraction skips it and goes on;
     // everything else stops as on `Failed`.
-    Entry { path: PathBuf, error: io::Error },
+    Entry(Failure),
+}
+
+struct Failure {
+    // The source, or the entry of an archive as shown, being worked on.
+    path: PathBuf,
+    error: io::Error,
+    at_destination: bool,
+    // What the core is told failed, set by the step that knows.
+    on: Option<FailedOn>,
+}
+
+impl Failure {
+    fn new(path: &Path, error: io::Error, at_destination: bool) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            error,
+            at_destination,
+            on: None,
+        }
+    }
 }
 
 impl Stop {
     // For a step whose failure concerns more than one entry.
     fn fatal(self) -> Self {
         match self {
-            Self::Entry { path, error } => Self::Failed { path, error },
+            Self::Entry(failure) => Self::Failed(failure),
             stop => stop,
+        }
+    }
+
+    // Says what failed, unless a step further in has said it.
+    fn on(self, on: impl FnOnce(&Failure) -> FailedOn) -> Self {
+        let locate = |mut failure: Failure| {
+            if failure.on.is_none() {
+                failure.on = Some(on(&failure));
+            }
+            failure
+        };
+        match self {
+            Self::Cancelled => Self::Cancelled,
+            Self::Failed(failure) => Self::Failed(locate(failure)),
+            Self::Entry(failure) => Self::Entry(locate(failure)),
         }
     }
 }
@@ -1054,13 +1097,13 @@ fn write_replacing(
     write: impl FnOnce(&Path) -> Result<(), Stop>,
 ) -> Result<(), Stop> {
     let path = if dst.replace {
-        temp_beside(&dst.path, |path| File::create_new(path).map(drop)).map_err(fail(shown))?
+        temp_beside(&dst.path, |path| File::create_new(path).map(drop)).map_err(fail_dest(shown))?
     } else {
         dst.path.clone()
     };
     let result = write(&path).and_then(|()| {
         if dst.replace {
-            replace(&path, &dst.path).map_err(fail(shown))
+            replace(&path, &dst.path).map_err(fail_dest(shown))
         } else {
             Ok(())
         }
@@ -1200,32 +1243,26 @@ fn retry_writable(path: &Path, remove: fn(&Path) -> io::Result<()>) -> io::Resul
 
 fn fail(path: &Path) -> impl Fn(io::Error) -> Stop {
     let path = path.to_path_buf();
-    move |error| Stop::Failed {
-        path: path.clone(),
-        error,
-    }
+    move |error| Stop::Failed(Failure::new(&path, error, false))
+}
+
+// For writing where the operation puts things, as `fail` is for its sources.
+fn fail_dest(path: &Path) -> impl Fn(io::Error) -> Stop {
+    let path = path.to_path_buf();
+    move |error| Stop::Failed(Failure::new(&path, error, true))
 }
 
 fn failure(path: &Path, message: &str) -> Stop {
-    Stop::Failed {
-        path: path.to_path_buf(),
-        error: io::Error::other(message),
-    }
+    Stop::Failed(Failure::new(path, io::Error::other(message), false))
 }
 
 fn refuse(path: &Path, message: &str) -> Stop {
-    Stop::Entry {
-        path: path.to_path_buf(),
-        error: io::Error::other(message),
-    }
+    Stop::Entry(Failure::new(path, io::Error::other(message), false))
 }
 
 fn refuse_io(path: &Path) -> impl Fn(io::Error) -> Stop {
     let path = path.to_path_buf();
-    move |error| Stop::Entry {
-        path: path.clone(),
-        error,
-    }
+    move |error| Stop::Entry(Failure::new(&path, error, false))
 }
 
 #[cfg(test)]
@@ -1580,14 +1617,52 @@ mod tests {
 
         let (outcome, _, _) = run(&copy(&[src.join("x")], &dst), []);
 
-        let Outcome::Failed { path, error, .. } = outcome else {
+        let Outcome::Failed {
+            on,
+            at_destination,
+            error,
+        } = outcome
+        else {
             panic!("expected a failure, got {outcome:?}");
         };
-        assert_eq!(path, src.join("x"));
+        assert_eq!(
+            on,
+            FailedOn::Entry {
+                item: 0,
+                path: PathBuf::from("x"),
+                dest: dst,
+            }
+        );
+        assert!(!at_destination);
         assert_eq!(
             error.to_string(),
             "the destination exists and is a directory"
         );
+    }
+
+    #[test]
+    fn a_failure_to_write_a_copy_is_at_the_destination() {
+        let dir = TempDir::new().unwrap();
+        let (src, dst) = two_dirs(&dir, &["a"], &["f"]);
+        let file = dst.join("f");
+
+        let (outcome, _, _) = run(&copy(&[src.join("a")], &file), []);
+
+        let Outcome::Failed {
+            on, at_destination, ..
+        } = outcome
+        else {
+            panic!("expected a failure, got {outcome:?}");
+        };
+        assert_eq!(
+            on,
+            FailedOn::Entry {
+                item: 0,
+                path: PathBuf::from("a"),
+                dest: file,
+            }
+        );
+        assert!(at_destination);
     }
 
     #[test]
@@ -1934,24 +2009,38 @@ mod tests {
 
         let (outcome, _, _) = run(&copy(std::slice::from_ref(&src), &dst), []);
 
-        let Outcome::Failed { path, error, .. } = outcome else {
+        let Outcome::Failed { on, error, .. } = outcome else {
             panic!("expected a failure, got {outcome:?}");
         };
-        assert_eq!(path, src.join("fifo"));
+        assert_eq!(
+            on,
+            FailedOn::Entry {
+                item: 0,
+                path: Path::new("src").join("fifo"),
+                dest: dst.clone(),
+            }
+        );
         assert_eq!(error.to_string(), "not a regular file");
         assert!(!dst.join("src").join("fifo").exists());
     }
 
     #[test]
-    fn a_missing_source_fails_with_its_path() {
+    fn a_missing_source_fails_with_its_name_on_the_side_of_the_sources() {
         let dir = TempDir::new().unwrap();
 
         let (outcome, _, _) = run(&delete(&[dir.path().join("missing")]), []);
 
-        let Outcome::Failed { path, .. } = outcome else {
+        let Outcome::Failed {
+            on, at_destination, ..
+        } = outcome
+        else {
             panic!("expected a failure, got {outcome:?}");
         };
-        assert_eq!(path, dir.path().join("missing"));
+        assert!(
+            matches!(&on, FailedOn::Entry { item: 0, path, .. } if path == Path::new("missing")),
+            "{on:?}"
+        );
+        assert!(!at_destination);
     }
 
     #[test]

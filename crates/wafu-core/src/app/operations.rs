@@ -1,18 +1,19 @@
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-use super::navigation::link_in_archive;
+use super::navigation::{link_in_archive, links_in_archive};
 use super::{App, Change, ClipboardText, Effect, MenuAnchor, Os, PreviewSource, Side, SpawnName};
 use crate::command::{Command, Context};
 use crate::entry::{Entry, EntryKind};
-use crate::error::{AppError, IoError};
+use crate::error::{AppError, IoError, TargetProblem};
 use crate::external::{CommandLine, Expansion, ListPlaceholder, Placeholder, SinglePlaceholder};
 use crate::filter::Filter;
 use crate::key::{Key, KeyBase, NamedKey};
 use crate::location::{ArchiveFormat, Location, Passwords};
 use crate::operation::{
     ArchiveEntries, ArchiveOutput, EntryFate, FindQuery, OperationEvent, OperationKind,
-    OperationLog, OperationSpec, Outcome, Renames, Reply, Sources, plural,
+    OperationLog, OperationSpec, Outcome, Renames, Reply, Sources, TempUse,
 };
 use crate::pane::{HistoryMove, Targets};
 use crate::popup::{
@@ -23,6 +24,9 @@ use crate::text::{NameProblem, name_problem, same_name};
 use crate::view::PopupView;
 
 const DEFAULT_ARCHIVE_STEM: &str = "archive";
+const DIRECTORY: &str = "directory ";
+// Dragging is a gesture rather than a command, so a refusal names the action.
+const DRAG: &str = "drag";
 
 impl App {
     pub(super) fn run_file_command(&mut self, command: Command, effects: &mut Vec<Effect>) {
@@ -39,14 +43,14 @@ impl App {
         }
         match command {
             Command::OpenWithOs => self.open_with_os(effects),
-            Command::Copy => self.start_transfer(OperationKind::Copy, effects),
-            Command::Move => self.start_transfer(OperationKind::Move, effects),
+            Command::Copy => self.start_transfer(command, OperationKind::Copy, effects),
+            Command::Move => self.start_transfer(command, OperationKind::Move, effects),
             Command::Delete => self.confirm_delete(),
             // No confirmation, unlike delete: what goes to the trash can be
             // restored, and where it cannot go Windows warns and elsewhere the
             // move fails.
             Command::Trash => {
-                let Some((location, names)) = self.target_names(OperationKind::Trash.verb()) else {
+                let Some((location, names)) = self.target_names(&command) else {
                     return;
                 };
                 self.start_removal(OperationKind::Trash, location.base, names, effects);
@@ -77,15 +81,17 @@ impl App {
                 };
                 self.shell_menu(anchor, effects);
             }
-            Command::CalculateSize => self.start_calculation(OperationKind::CalculateSize, effects),
+            Command::CalculateSize => {
+                self.start_calculation(&command, OperationKind::CalculateSize, effects);
+            }
             Command::CalculateSizeOnDisk => {
-                self.start_calculation(OperationKind::CalculateSizeOnDisk, effects);
+                self.start_calculation(&command, OperationKind::CalculateSizeOnDisk, effects);
             }
             Command::OpenAsArchive => self.open_as_archive(effects),
-            Command::Extract => self.start_extract(false, effects),
-            Command::ExtractHere => self.start_extract(true, effects),
-            Command::Compress => self.open_compress(false),
-            Command::CompressHere => self.open_compress(true),
+            Command::Extract => self.start_extract(&command, false, effects),
+            Command::ExtractHere => self.start_extract(&command, true, effects),
+            Command::Compress => self.open_compress(&command, false),
+            Command::CompressHere => self.open_compress(&command, true),
             _ => {}
         }
     }
@@ -100,7 +106,8 @@ impl App {
             return;
         }
         let names = targets.entries.iter().map(|entry| entry.name.as_os_str());
-        if let Some(error) = self.bad_target("show the shell menu for", &targets.location, names) {
+        let run = RunCommand(&Command::ShellMenu);
+        if let Some(error) = self.bad_targets(run, &targets.location, names) {
             self.log.push(error.to_string());
             return;
         }
@@ -112,11 +119,11 @@ impl App {
         effects.push(Effect::ShellMenu { paths, anchor });
     }
 
-    fn start_transfer(&mut self, kind: OperationKind, effects: &mut Vec<Effect>) {
-        let Some((location, names)) = self.target_names(kind.verb()) else {
+    fn start_transfer(&mut self, command: Command, kind: OperationKind, effects: &mut Vec<Effect>) {
+        let Some((location, names)) = self.target_names(&command) else {
             return;
         };
-        let Some(dest) = self.other_dest(kind.verb()) else {
+        let Some(dest) = self.other_dest(command) else {
             return;
         };
         let sources = if location.in_archive() {
@@ -127,17 +134,17 @@ impl App {
         self.start_operation(kind, location, names, sources, Some(dest), effects);
     }
 
-    fn start_extract(&mut self, here: bool, effects: &mut Vec<Effect>) {
+    fn start_extract(&mut self, command: &Command, here: bool, effects: &mut Vec<Effect>) {
         let kind = OperationKind::Extract {
             into_dir: self.config.filelist.extract_creates_dir,
         };
-        let Some((location, names)) = self.target_names(kind.verb()) else {
+        let Some((location, names)) = self.target_names(command) else {
             return;
         };
         let dest = if here {
             self.active_pane().location().base.clone()
         } else {
-            let Some(dest) = self.other_dest(kind.verb()) else {
+            let Some(dest) = self.other_dest(command.clone()) else {
                 return;
             };
             dest
@@ -150,14 +157,14 @@ impl App {
         self.start_operation(kind, location, names, sources, Some(dest), effects);
     }
 
-    fn open_compress(&mut self, here: bool) {
-        let Some((location, names)) = self.target_names(OperationKind::Compress.verb()) else {
+    fn open_compress(&mut self, command: &Command, here: bool) {
+        let Some((location, names)) = self.target_names(command) else {
             return;
         };
         let dest = if here {
             self.active_pane().location().base.clone()
         } else {
-            let Some(dest) = self.other_dest(OperationKind::Compress.verb()) else {
+            let Some(dest) = self.other_dest(command.clone()) else {
                 return;
             };
             dest
@@ -188,22 +195,26 @@ impl App {
         if name.is_empty() {
             return;
         }
+        let refuse = |reason| AppError::BadArchive {
+            names: names
+                .iter()
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect(),
+            dir: dir.clone(),
+            path: dest.join(name),
+            reason,
+        };
         if let Some(problem) = name_problem(name, self.os) {
-            let error = AppError::BadArchiveName {
-                path: dest.join(name),
-                reason: problem.reason(),
-            };
-            self.log.push(error.to_string());
+            self.log.push(refuse(problem.reason()).to_string());
             return;
         }
         let Some(format) = ArchiveFormat::from_name(OsStr::new(name)) else {
-            let path = dest.join(name);
-            self.log.push(AppError::NoFormat { path }.to_string());
+            self.log.push(refuse("unknown archive format").to_string());
             return;
         };
         if !password.is_empty() && !format.takes_password() {
-            let path = dest.join(name);
-            self.log.push(AppError::NoPassword { path }.to_string());
+            self.log
+                .push(refuse("only zip takes a password").to_string());
             return;
         }
         let output = ArchiveOutput {
@@ -229,7 +240,7 @@ impl App {
     }
 
     pub(super) fn confirm_delete(&mut self) {
-        if let Some((location, names)) = self.target_names(OperationKind::Delete.verb()) {
+        if let Some((location, names)) = self.target_names(&Command::Delete) {
             let popup = ChoicePopup::delete_confirm(location.base, names);
             self.popup = Some(Popup::Choice(popup));
         }
@@ -248,8 +259,13 @@ impl App {
         self.start_operation(kind, Location::new(dir), names, sources, None, effects);
     }
 
-    fn start_calculation(&mut self, kind: OperationKind, effects: &mut Vec<Effect>) {
-        let Some((location, names)) = self.target_names(kind.verb()) else {
+    fn start_calculation(
+        &mut self,
+        command: &Command,
+        kind: OperationKind,
+        effects: &mut Vec<Effect>,
+    ) {
+        let Some((location, names)) = self.target_names(command) else {
             return;
         };
         self.start_removal(kind, location.base, names, effects);
@@ -384,14 +400,11 @@ impl App {
                 }
             }
             OperationEvent::Entry {
-                path,
-                fate: EntryFate::Unwritable(error),
+                fate: EntryFate::Unwritable(_),
                 ..
             } => {
                 if let Some(temp) = &mut operation.temp {
                     temp.entry_skipped = true;
-                    let path = temp.from.child_display(path.as_os_str());
-                    self.log.push(format!("Skipped {path}: {error}"));
                 }
             }
             OperationEvent::ItemPartly { .. }
@@ -461,7 +474,15 @@ impl App {
         let Some((location, entry)) = self.active_pane().cursor_target() else {
             return;
         };
-        if let Some(error) = self.bad_target("rename", &location, [entry.name.as_os_str()]) {
+        if !self
+            .ending_names(&location, [entry.name.as_os_str()])
+            .is_empty()
+        {
+            let error = AppError::BadRenameTarget {
+                dir: location.base,
+                name: entry.name.to_string_lossy().into_owned(),
+                reason: NameProblem::Ending.reason(),
+            };
             self.log.push(error.to_string());
             return;
         }
@@ -479,24 +500,34 @@ impl App {
         let Some(targets) = pane.targets() else {
             return;
         };
+        let command = match mode {
+            RenameMode::Replace => Command::RenameReplace,
+            RenameMode::Template => Command::RenameTemplate,
+        };
         let names = targets.entries.iter().map(|entry| entry.name.as_os_str());
-        if let Some(error) = self.bad_target("rename", &targets.location, names) {
+        if let Some(error) = self.bad_targets(RunCommand(&command), &targets.location, names) {
+            self.log.push(error.to_string());
+            return;
+        }
+        // A name that is not UTF-8 would not survive being put together again
+        // as text.
+        let not_utf8 = targets
+            .entries
+            .iter()
+            .filter(|entry| entry.name.to_str().is_none())
+            .map(|entry| entry.name.to_string_lossy().into_owned())
+            .collect();
+        if let Some(error) = refusal(
+            RunCommand(&command),
+            &targets.location,
+            not_utf8,
+            TargetProblem::NotUtf8,
+        ) {
             self.log.push(error.to_string());
             return;
         }
         let siblings = targets.location == *pane.location();
         let dir = targets.location.base;
-        // A name that is not UTF-8 would not survive being put together again
-        // as text.
-        if let Some(target) = targets
-            .entries
-            .iter()
-            .find(|entry| entry.name.to_str().is_none())
-        {
-            let path = dir.join(&target.name);
-            self.log.push(AppError::NotUtf8 { path }.to_string());
-            return;
-        }
         let popup = RenamePopup::new(
             mode,
             dir,
@@ -583,8 +614,9 @@ impl App {
                 }
                 if let Some(problem) = name_problem(text, self.os) {
                     let error = AppError::BadNewName {
-                        path: base.join(&original),
-                        name: text.to_owned(),
+                        old: original.to_string_lossy().into_owned(),
+                        new: text.to_owned(),
+                        dir: base,
                         reason: problem.reason(),
                     };
                     self.log.push(error.to_string());
@@ -597,19 +629,19 @@ impl App {
             }
             InputKind::NewDir { .. } => {
                 let checked = dir_below(&base, text, self.os);
-                if let Some(path) = self.created_path(&base, text, checked) {
+                if let Some(path) = self.created_path(&base, text, DIRECTORY, checked) {
                     effects.push(Effect::Mkdir(path));
                 }
             }
             InputKind::NewFile { .. } => {
                 let checked = file_below(&base, text, self.os);
-                if let Some(path) = self.created_path(&base, text, checked) {
+                if let Some(path) = self.created_path(&base, text, "", checked) {
                     effects.push(Effect::CreateFile(path));
                 }
             }
             InputKind::NewText { .. } => {
                 let checked = file_below(&base, text, self.os);
-                let Some(path) = self.created_path(&base, text, checked) else {
+                let Some(path) = self.created_path(&base, text, "", checked) else {
                     return;
                 };
                 // Some editors do nothing when given a path that does not
@@ -648,8 +680,8 @@ impl App {
             (Change::Renamed { from, to }, None) => {
                 self.log.push(format!(
                     "Renamed {} \u{2192} {} in {}",
-                    from.file_name().unwrap_or_default().to_string_lossy(),
-                    to.file_name().unwrap_or_default().to_string_lossy(),
+                    file_name(&from),
+                    file_name(&to),
                     from.parent().unwrap_or(Path::new("")).display()
                 ));
                 self.follow_renamed(&[(from.clone(), to.clone())], effects);
@@ -662,12 +694,22 @@ impl App {
                     self.refresh_showing(dir, effects);
                 }
             }
-            (Change::Renamed { from, .. }, Some(source)) => {
-                self.log
-                    .push(AppError::RenameFailed { path: from, source }.to_string());
+            (Change::Renamed { from, to }, Some(source)) => {
+                let error = AppError::RenameFailed {
+                    dir: from.parent().map(Path::to_path_buf).unwrap_or_default(),
+                    old: file_name(&from),
+                    new: file_name(&to),
+                    source,
+                };
+                self.log.push(error.to_string());
             }
             (Change::DirCreated(path), None) => {
-                self.log.push(self.created_line(&path, "directory "));
+                let (name, dir) = self.created_place(&path);
+                self.log.push(format!(
+                    "Created {DIRECTORY}{} in {}",
+                    name.display(),
+                    dir.display()
+                ));
                 if self.config.filelist.new_dir_goes_to_dir {
                     self.navigate(
                         self.active,
@@ -683,7 +725,9 @@ impl App {
                 }
             }
             (Change::FileCreated(path), None) => {
-                self.log.push(self.created_line(&path, ""));
+                let (name, dir) = self.created_place(&path);
+                self.log
+                    .push(format!("Created {} in {}", name.display(), dir.display()));
                 if let Some((edit, dir)) = self.edit_after_create.take()
                     && edit == path
                 {
@@ -697,11 +741,10 @@ impl App {
                     self.show_created(dir, path.file_name().map(OsString::from), effects);
                 }
             }
-            (Change::DirCreated(path) | Change::FileCreated(path), Some(source)) => {
-                self.edit_after_create = None;
-                self.log
-                    .push(AppError::CreateFailed { path, source }.to_string());
+            (Change::DirCreated(path), Some(source)) => {
+                self.create_failed(DIRECTORY, &path, source);
             }
+            (Change::FileCreated(path), Some(source)) => self.create_failed("", &path, source),
         }
     }
 
@@ -843,12 +886,20 @@ impl App {
             .map(|entry| entry.name.clone())
             .collect();
         let error = self
-            .bad_target(
-                "run a command on",
+            .bad_targets(
+                RunCommand(&name),
                 &targets.location,
                 names.iter().map(OsString::as_os_str),
             )
-            .or_else(|| link_in_archive("run a command on", &targets.location, &targets.entries));
+            .or_else(|| {
+                let links = links_in_archive(&targets.location, &targets.entries);
+                refusal(
+                    RunCommand(&name),
+                    &targets.location,
+                    links,
+                    TargetProblem::LinkInArchive,
+                )
+            });
         if let Some(error) = error {
             self.log.push(error.to_string());
             return;
@@ -932,22 +983,24 @@ impl App {
         let Some(targets) = self.active_pane().targets() else {
             return;
         };
+        let command = Command::CopyFiles;
         let names = targets.entries.iter().map(|entry| entry.name.as_os_str());
-        if let Some(error) = self.bad_target("copy", &targets.location, names) {
+        if let Some(error) = self.bad_targets(RunCommand(&command), &targets.location, names) {
             self.log.push(error.to_string());
             return;
         }
         // arboard resolves every path before putting it on the clipboard, so
         // a link would be pasted as its target, under the target's name, and
         // a broken one would be silently left out.
-        if let Some(link) = targets
+        let links = targets
             .entries
             .iter()
-            .find(|entry| matches!(entry.kind, EntryKind::Symlink { .. }))
-        {
-            let path = targets.location.base.join(&link.name);
-            self.log
-                .push(AppError::LinkToClipboard { path }.to_string());
+            .filter(|entry| matches!(entry.kind, EntryKind::Symlink { .. }))
+            .map(|entry| entry.name.to_string_lossy().into_owned())
+            .collect();
+        let run = RunCommand(&command);
+        if let Some(error) = refusal(run, &targets.location, links, TargetProblem::Link) {
+            self.log.push(error.to_string());
             return;
         }
         let paths = targets
@@ -970,19 +1023,20 @@ impl App {
             return;
         }
         let names = targets.entries.iter().map(|entry| entry.name.as_os_str());
-        if let Some(error) = self.bad_target("drag", &targets.location, names) {
+        if let Some(error) = self.bad_targets(DRAG, &targets.location, names) {
             self.log.push(error.to_string());
             return;
         }
         // Refused as by `copy_files`, so that the two ways of handing files
         // to another application take the same ones.
-        if let Some(link) = targets
+        let links = targets
             .entries
             .iter()
-            .find(|entry| matches!(entry.kind, EntryKind::Symlink { .. }))
-        {
-            let path = targets.location.base.join(&link.name);
-            self.log.push(AppError::LinkDragged { path }.to_string());
+            .filter(|entry| matches!(entry.kind, EntryKind::Symlink { .. }))
+            .map(|entry| entry.name.to_string_lossy().into_owned())
+            .collect();
+        if let Some(error) = refusal(DRAG, &targets.location, links, TargetProblem::LinkDragged) {
+            self.log.push(error.to_string());
             return;
         }
         let paths = targets
@@ -1086,10 +1140,10 @@ impl App {
 
     // Special files are not weeded out here: the worker refuses them, and it
     // alone sees the ones inside directories.
-    fn target_names(&mut self, verb: &'static str) -> Option<(Location, Vec<OsString>)> {
+    fn target_names(&mut self, command: &Command) -> Option<(Location, Vec<OsString>)> {
         let targets = self.active_pane().targets()?;
         let names = targets.entries.iter().map(|entry| entry.name.as_os_str());
-        if let Some(error) = self.bad_target(verb, &targets.location, names) {
+        if let Some(error) = self.bad_targets(RunCommand(command), &targets.location, names) {
             self.log.push(error.to_string());
             return None;
         }
@@ -1101,28 +1155,53 @@ impl App {
         Some((targets.location, names))
     }
 
-    // Windows drops a trailing dot or space from a path element, so a path
-    // made from such a name would name a sibling.
     pub(super) fn bad_target<'a>(
         &self,
         verb: &'static str,
         location: &Location,
         names: impl IntoIterator<Item = &'a OsStr>,
     ) -> Option<AppError> {
-        if self.os != Os::Windows || location.in_archive() {
-            return None;
-        }
-        let name = names.into_iter().find(|name| {
-            matches!(
-                name_problem(&name.to_string_lossy(), Os::Windows),
-                Some(NameProblem::Ending)
-            )
-        })?;
+        let name = *self.ending_names(location, names).first()?;
         Some(AppError::BadTargetName {
             verb,
             path: location.base.join(name),
             reason: NameProblem::Ending.reason(),
         })
+    }
+
+    fn bad_targets<'a>(
+        &self,
+        action: impl fmt::Display,
+        location: &Location,
+        names: impl IntoIterator<Item = &'a OsStr>,
+    ) -> Option<AppError> {
+        let names = self
+            .ending_names(location, names)
+            .into_iter()
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        refusal(action, location, names, TargetProblem::Ending)
+    }
+
+    // Windows drops a trailing dot or space from a path element, so a path
+    // made from such a name would name a sibling.
+    fn ending_names<'a>(
+        &self,
+        location: &Location,
+        names: impl IntoIterator<Item = &'a OsStr>,
+    ) -> Vec<&'a OsStr> {
+        if self.os != Os::Windows || location.in_archive() {
+            return Vec::new();
+        }
+        names
+            .into_iter()
+            .filter(|name| {
+                matches!(
+                    name_problem(&name.to_string_lossy(), Os::Windows),
+                    Some(NameProblem::Ending)
+                )
+            })
+            .collect()
     }
 
     fn edit_file(&mut self, path: PathBuf, effects: &mut Vec<Effect>) {
@@ -1152,15 +1231,15 @@ impl App {
     }
 
     // The other pane's directory as a destination, or `None` with the reason logged.
-    fn other_dest(&mut self, verb: &'static str) -> Option<PathBuf> {
+    fn other_dest(&mut self, command: Command) -> Option<PathBuf> {
         let other = self.pane(self.active.other()).location();
         if other.base.as_os_str().is_empty() {
             self.log
-                .push(AppError::NoOtherLocation { verb }.to_string());
+                .push(AppError::NoOtherLocation { command }.to_string());
             return None;
         }
         if other.in_archive() {
-            self.log.push(AppError::IntoArchive { verb }.to_string());
+            self.log.push(AppError::IntoArchive { command }.to_string());
             return None;
         }
         Some(other.base.clone())
@@ -1194,6 +1273,7 @@ impl App {
     fn start_temp(&mut self, temp: Temp, entries: ArchiveEntries, effects: &mut Vec<Effect>) {
         let names = entries.names.iter().map(OsString::from).collect();
         let from = temp.from.clone();
+        let usage = temp.action.usage();
         self.begin_operation(
             OperationKind::ExtractToTemp,
             from,
@@ -1204,6 +1284,9 @@ impl App {
             Some(temp),
             effects,
         );
+        if let Some(operation) = &mut self.operation {
+            operation.log.set_temp(usage);
+        }
     }
 
     fn start_operation(
@@ -1300,10 +1383,7 @@ impl App {
                 .temp
                 .as_ref()
                 .is_some_and(|temp| !temp.entry_skipped);
-        let lines = match operation.temp.as_ref().and_then(|temp| temp.line(outcome)) {
-            Some(line) => vec![line],
-            None => operation.log.lines(outcome),
-        };
+        let lines = operation.log.lines(outcome);
         if let Outcome::Found { paths, .. } = outcome {
             self.popup = Some(Popup::List(ListPopup::found(
                 &operation.source_dir,
@@ -1362,7 +1442,9 @@ impl App {
                 self.spawn_editor(&expansion, effects);
             }
             TempAction::OpenWithOs => {
-                if let Some(path) = expansion.paths.first() {
+                if let (Some(path), Some(name)) = (expansion.paths.first(), temp.targets.first()) {
+                    let shown = temp.from.child_display(name);
+                    self.opened_entries.insert(path.clone(), shown);
                     effects.push(Effect::OpenWithOs(path.clone()));
                 }
             }
@@ -1410,12 +1492,15 @@ impl App {
         &mut self,
         base: &Path,
         text: &str,
+        kind: &'static str,
         checked: Result<PathBuf, NameProblem>,
     ) -> Option<PathBuf> {
         checked
             .map_err(|problem| {
                 let error = AppError::BadCreateName {
-                    path: base.join(text),
+                    kind,
+                    name: text.to_owned(),
+                    dir: base.to_path_buf(),
                     reason: problem.reason(),
                 };
                 self.log.push(error.to_string());
@@ -1423,10 +1508,22 @@ impl App {
             .ok()
     }
 
+    fn create_failed(&mut self, kind: &'static str, path: &Path, source: IoError) {
+        self.edit_after_create = None;
+        let (name, dir) = self.created_place(path);
+        let error = AppError::CreateFailed {
+            kind,
+            name,
+            dir,
+            source,
+        };
+        self.log.push(error.to_string());
+    }
+
     // Names what was made from the directory of a pane it is in, which is
     // where it was asked for, else from its parent.
-    fn created_line(&self, path: &Path, kind: &str) -> String {
-        let (name, dir) = [self.active, self.active.other()]
+    fn created_place(&self, path: &Path) -> (PathBuf, PathBuf) {
+        [self.active, self.active.other()]
             .into_iter()
             .find_map(|side| {
                 let base = &self.pane(side).location().base;
@@ -1439,8 +1536,7 @@ impl App {
                     PathBuf::from(path.file_name().unwrap_or_default()),
                     path.parent().map(Path::to_path_buf).unwrap_or_default(),
                 )
-            });
-        format!("Created {kind}{} in {}", name.display(), dir.display())
+            })
     }
 
     // Puts the cursor on something just made or renamed in the active pane and
@@ -1494,27 +1590,6 @@ struct Temp {
     entry_skipped: bool,
 }
 
-impl Temp {
-    // The extraction is a step of the command the user ran, so a line that
-    // tells how it ended names that command and what it was run on.
-    fn line(&self, outcome: &Outcome) -> Option<String> {
-        let (verb, noun) = self.action.words();
-        let subject = match self.targets.as_slice() {
-            [name] => self.from.child_display(name),
-            targets => format!("{} items", targets.len()),
-        };
-        match outcome {
-            Outcome::Completed { skipped } => Some(format!(
-                "Cannot {verb} {subject}: {skipped} {} skipped",
-                plural(*skipped, "entry was", "entries were")
-            )),
-            Outcome::Cancelled => Some(format!("{noun} cancelled")),
-            Outcome::Failed { error, .. } => Some(format!("Cannot {verb} {subject}: {error}")),
-            Outcome::Found { .. } | Outcome::Measured { .. } => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TempAction {
     Edit,
@@ -1524,16 +1599,18 @@ enum TempAction {
 }
 
 impl TempAction {
-    fn words(&self) -> (&'static str, &'static str) {
+    // The extraction is a step of the command the user ran, so a line that
+    // tells how it ended names that command and what it was run on.
+    fn usage(&self) -> TempUse {
         match self {
-            Self::Edit => ("edit", "Edit"),
+            Self::Edit => TempUse::Edit,
             Self::OpenWithOs
             | Self::Spawn {
                 name: SpawnName::Command(Command::OpenAlternative),
                 ..
-            } => ("open", "Open"),
-            Self::Run { .. } => ("run", "Run"),
-            Self::Spawn { .. } => ("run a command on", "Command"),
+            } => TempUse::Open,
+            Self::Run { .. } => TempUse::Run,
+            Self::Spawn { name, .. } => TempUse::Start(name.to_string()),
         }
     }
 }
@@ -1546,6 +1623,35 @@ struct RenameProgress {
     // when the operation ends could find another item: reloads during it
     // move the cursor by name, and an old name can be taken by another item.
     cursor: Option<usize>,
+}
+
+fn refusal(
+    action: impl fmt::Display,
+    location: &Location,
+    names: Vec<String>,
+    problem: TargetProblem,
+) -> Option<AppError> {
+    (!names.is_empty()).then(|| AppError::BadTargets {
+        action: action.to_string(),
+        names,
+        place: location.to_string(),
+        problem,
+    })
+}
+
+struct RunCommand<'a>(&'a dyn fmt::Display);
+
+impl fmt::Display for RunCommand<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "run {}", self.0)
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn source_paths(dir: &Path, names: &[OsString]) -> Sources {

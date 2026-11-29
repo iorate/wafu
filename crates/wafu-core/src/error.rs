@@ -7,6 +7,7 @@ use crate::app::SpawnName;
 use crate::command::Command;
 use crate::external::{CommandLineError, EmptyPlaceholder};
 use crate::filter::FilterError;
+use crate::operation::Subject;
 use crate::state::StateError;
 
 /// An error reported by the I/O layer, flattened to a message.
@@ -52,14 +53,20 @@ pub enum AppError {
     InArchive { command: Command },
     #[error("Cannot run {command}: no marks")]
     NoMarks { command: Command },
-    #[error("Cannot {verb}: the other pane is inside an archive")]
-    IntoArchive { verb: &'static str },
-    #[error("Cannot compress to {}: only zip takes a password", path.display())]
-    NoPassword { path: PathBuf },
-    #[error("Cannot compress to {}: unknown archive format", path.display())]
-    NoFormat { path: PathBuf },
-    #[error("Cannot compress to {}: {reason}", path.display())]
-    BadArchiveName { path: PathBuf, reason: &'static str },
+    #[error("Cannot run {command}: the other pane is inside an archive")]
+    IntoArchive { command: Command },
+    #[error(
+        "Cannot compress {} from {} to {}: {reason}",
+        Subject::all(names.as_slice()),
+        dir.display(),
+        path.display()
+    )]
+    BadArchive {
+        names: Vec<String>,
+        dir: PathBuf,
+        path: PathBuf,
+        reason: &'static str,
+    },
     #[error("Config: {}:{line}: {message}", path.display())]
     ConfigSyntax {
         path: PathBuf,
@@ -91,18 +98,39 @@ pub enum AppError {
     ExitedWithStatus { name: SpawnName, code: i32 },
     #[error("{} was terminated by a signal", Ended(name))]
     TerminatedBySignal { name: SpawnName },
-    #[error("Cannot {verb}: the other pane has no location")]
-    NoOtherLocation { verb: &'static str },
-    #[error("Cannot rename {}: {source}", path.display())]
-    RenameFailed { path: PathBuf, source: IoError },
-    #[error("Cannot rename {} to {name}: {reason}", path.display())]
+    #[error("Cannot run {command}: the other pane has no location")]
+    NoOtherLocation { command: Command },
+    #[error("Cannot rename {old} \u{2192} {new} in {}: {source}", dir.display())]
+    RenameFailed {
+        dir: PathBuf,
+        old: String,
+        new: String,
+        source: IoError,
+    },
+    #[error("Cannot rename {old} \u{2192} {new} in {}: {reason}", dir.display())]
     BadNewName {
-        path: PathBuf,
+        dir: PathBuf,
+        old: String,
+        new: String,
+        reason: &'static str,
+    },
+    #[error("Cannot rename {name} in {}: {reason}", dir.display())]
+    BadRenameTarget {
+        dir: PathBuf,
         name: String,
         reason: &'static str,
     },
-    #[error("Cannot rename {}: the name is not valid UTF-8", path.display())]
-    NotUtf8 { path: PathBuf },
+    #[error(
+        "Cannot {action}: {} in {place} {}",
+        Subject::all(names.as_slice()),
+        problem.predicate(names.len())
+    )]
+    BadTargets {
+        action: String,
+        names: Vec<String>,
+        place: String,
+        problem: TargetProblem,
+    },
     #[error("Cannot {verb} {}: {reason}", path.display())]
     BadTargetName {
         verb: &'static str,
@@ -111,21 +139,29 @@ pub enum AppError {
     },
     #[error("Cannot {verb} {}: a link inside an archive leads nowhere until extracted", path.display())]
     LinkInArchive { verb: &'static str, path: PathBuf },
-    #[error("Cannot create {}: {source}", path.display())]
-    CreateFailed { path: PathBuf, source: IoError },
-    #[error("Cannot create {}: {reason}", path.display())]
-    BadCreateName { path: PathBuf, reason: &'static str },
-    #[error("Cannot copy to the clipboard: {source}")]
-    ClipboardFailed { source: IoError },
-    #[error("Cannot copy {}: a link cannot be put on the clipboard", path.display())]
-    LinkToClipboard { path: PathBuf },
-    #[error("Cannot paste: the pane is inside an archive")]
+    #[error("Cannot create {kind}{} in {}: {source}", name.display(), dir.display())]
+    CreateFailed {
+        kind: &'static str,
+        name: PathBuf,
+        dir: PathBuf,
+        source: IoError,
+    },
+    #[error("Cannot create {kind}{name} in {}: {reason}", dir.display())]
+    BadCreateName {
+        kind: &'static str,
+        name: String,
+        dir: PathBuf,
+        reason: &'static str,
+    },
+    #[error("Cannot copy {what} to the clipboard: {source}")]
+    ClipboardFailed { what: String, source: IoError },
+    #[error("Cannot run {}: the pane is inside an archive", Command::PasteFiles)]
     PasteIntoArchive,
-    #[error("Cannot paste: the pane has no location")]
+    #[error("Cannot run {}: the pane has no location", Command::PasteFiles)]
     NoPasteLocation,
-    #[error("Cannot paste: the clipboard has no files")]
+    #[error("Cannot run {}: the clipboard has no files", Command::PasteFiles)]
     NoFilesToPaste,
-    #[error("Cannot paste: another command is in progress")]
+    #[error("Cannot run {}: another command is in progress", Command::PasteFiles)]
     PasteInterrupted,
     #[error("Cannot paste: {source}")]
     PasteFailed { source: IoError },
@@ -137,10 +173,38 @@ pub enum AppError {
     ShellMenuFailed { source: IoError },
     #[error("Cannot drag: not available inside an archive")]
     DragInArchive,
-    #[error("Cannot drag {}: a link cannot be dragged to another application", path.display())]
-    LinkDragged { path: PathBuf },
     #[error("Cannot drag {target}: {source}")]
     DragFailed { target: String, source: IoError },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TargetProblem {
+    Ending,
+    Link,
+    LinkDragged,
+    LinkInArchive,
+    NotUtf8,
+}
+
+impl TargetProblem {
+    fn predicate(self, count: usize) -> &'static str {
+        match (self, count) {
+            (Self::Ending, 1) => "ends with a dot or a space, which Windows does not allow",
+            (Self::Ending, _) => "end with a dot or a space, which Windows does not allow",
+            (Self::Link, 1) => "is a link, which cannot be put on the clipboard",
+            (Self::Link, _) => "are links, which cannot be put on the clipboard",
+            (Self::LinkDragged, 1) => "is a link, which cannot be dragged to another application",
+            (Self::LinkDragged, _) => "are links, which cannot be dragged to another application",
+            (Self::LinkInArchive, 1) => {
+                "is a link inside an archive, which leads nowhere until extracted"
+            }
+            (Self::LinkInArchive, _) => {
+                "are links inside an archive, which lead nowhere until extracted"
+            }
+            (Self::NotUtf8, 1) => "has a name that is not valid UTF-8",
+            (Self::NotUtf8, _) => "have names that are not valid UTF-8",
+        }
+    }
 }
 
 struct Ended<'a>(&'a SpawnName);

@@ -9,13 +9,14 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::SystemTime;
 
 use wafu_core::{
-    ArchiveEntries, ArchiveFormat, ArchivePath, EntryFate, IoError, Location, OperationEvent,
-    OperationSpec, OuterArchive, Passwords, Reply,
+    ArchiveEntries, ArchiveFormat, ArchivePath, EntryFate, FailedOn, IoError, Location,
+    OperationEvent, OperationSpec, OuterArchive, Passwords, Reply,
 };
 
 use super::{
-    CHUNK_SIZE, Destination, NOT_REGULAR, Step, Stop, Worker, children, fail, failure, is_within,
-    open_for_times, refuse, refuse_io, remove_file, replace, temp_beside, write_replacing,
+    CHUNK_SIZE, Destination, NOT_REGULAR, Step, Stop, Worker, children, fail, fail_dest, failure,
+    is_within, open_for_times, refuse, refuse_io, remove_file, replace, temp_beside,
+    write_replacing,
 };
 use crate::archive::{
     ArchiveEntry, ArchiveEntryKind, ArchiveError, ArchiveReader, ArchiveWriter, LevelError,
@@ -92,18 +93,19 @@ impl Worker<'_> {
         into_dir: bool,
         open: impl FnOnce(&Self, &Path) -> Result<Extraction, Stop>,
     ) -> Result<(), Stop> {
+        let of_item = |stop: Stop| stop.on(|_| FailedOn::Item(index));
         let root = spec
             .dest
             .as_deref()
-            .ok_or_else(|| failure(shown, "no destination"))?;
+            .ok_or_else(|| of_item(failure(shown, "no destination")))?;
         // One destination serves the whole operation; naming the directory
         // here saves the core from passing one per archive.
         let dest = if into_dir {
-            join_name(shown, root, ArchiveFormat::stem_of(name))?
+            join_name(shown, root, ArchiveFormat::stem_of(name)).map_err(of_item)?
         } else {
             root.to_path_buf()
         };
-        let mut extraction = open(self, &dest)?;
+        let mut extraction = open(self, &dest).map_err(of_item)?;
         extraction.prefix = format!("{}:/", name.to_string_lossy());
         if into_dir {
             ensure_dir(
@@ -113,7 +115,7 @@ impl Worker<'_> {
                 extraction.mark.as_deref(),
                 &mut extraction.created,
             )
-            .map_err(Stop::fatal)?;
+            .map_err(|stop| of_item(stop.fatal()))?;
         }
         self.item = index;
         let changed = self.changed;
@@ -157,11 +159,12 @@ impl Worker<'_> {
         if let Some(missing) = entries
             .names
             .iter()
-            .find(|name| !found[items[name.as_str()]])
+            .position(|name| !found[items[name.as_str()]])
         {
             let mut components = prefix.clone();
-            components.push(missing.clone());
-            return Err(failure(&shown(&extraction.root, &components), NOT_FOUND));
+            components.push(entries.names[missing].clone());
+            let stop = failure(&shown(&extraction.root, &components), NOT_FOUND);
+            return Err(stop.on(|_| FailedOn::Item(missing)));
         }
         let mut remaining = vec![0_usize; entries.names.len()];
         for item in owners.iter().flatten() {
@@ -201,7 +204,7 @@ impl Worker<'_> {
     }
 
     pub(super) fn extract_to_temp(&mut self, entries: &ArchiveEntries) -> Result<(), Stop> {
-        let dir = make_temp_dir().map_err(fail(&entries.archive))?;
+        let dir = make_temp_dir().map_err(fail_dest(&entries.archive))?;
         (self.report)(OperationEvent::TempDir(dir.clone()));
         // A link made here could lead the program started on these files
         // outside of them.
@@ -234,11 +237,11 @@ impl Worker<'_> {
             replace: out.replace,
         });
         write_replacing(&out, &out.path, |path| {
-            let file = File::create(path).map_err(fail(&out.path))?;
+            let file = File::create(path).map_err(fail_dest(&out.path))?;
             let mut writer = create_archive(file, output.format, output.password.as_deref())
-                .map_err(fail(&out.path))?;
-            self.add_all(&mut writer, paths)?;
-            writer.finish().map_err(fail(&out.path))
+                .map_err(fail_dest(&out.path))?;
+            self.add_all(&mut writer, paths, &out.path)?;
+            writer.finish().map_err(fail_dest(&out.path))
         })
     }
 
@@ -319,12 +322,18 @@ impl Worker<'_> {
     // An entry that cannot be written is skipped, and the rest go on.
     fn extract_one(&mut self, extraction: &mut Extraction, index: usize, skip: usize) -> Step {
         match self.write_one(extraction, index, skip) {
-            Err(Stop::Entry { error, .. }) => {
+            Err(Stop::Entry(failure)) => {
                 let path = extraction.relative(index, skip);
-                self.skip_entry(self.item, path, &extraction.dest, &error);
+                self.skip_entry(self.item, path, &extraction.dest, &failure.error);
                 Ok(false)
             }
-            result => result,
+            result => result.map_err(|stop| {
+                stop.on(|_| FailedOn::Entry {
+                    item: self.item,
+                    path: extraction.relative(index, skip),
+                    dest: extraction.dest.clone(),
+                })
+            }),
         }
     }
 
@@ -581,20 +590,41 @@ impl Worker<'_> {
             if read == 0 {
                 break;
             }
-            writer.write_all(&buffer[..read]).map_err(fail(shown))?;
+            writer
+                .write_all(&buffer[..read])
+                .map_err(fail_dest(shown))?;
         }
-        writer.flush().map_err(fail(shown))?;
+        writer.flush().map_err(fail_dest(shown))?;
         Ok(())
     }
 
+    // A failure to write the archive is the whole operation's; only one to
+    // read a source names the entry.
     fn add_all(
         &mut self,
         writer: &mut Box<dyn ArchiveWriter>,
         paths: &[PathBuf],
+        out: &Path,
     ) -> Result<(), Stop> {
         for (index, path) in paths.iter().enumerate() {
             let base = path.parent().unwrap_or(Path::new(""));
-            self.add_path(writer, path, base)?;
+            self.add_path(writer, path, base).map_err(|stop| {
+                stop.on(|failure| {
+                    if failure.at_destination {
+                        FailedOn::Whole
+                    } else {
+                        FailedOn::Entry {
+                            item: index,
+                            path: failure
+                                .path
+                                .strip_prefix(base)
+                                .unwrap_or(&failure.path)
+                                .to_path_buf(),
+                            dest: out.to_path_buf(),
+                        }
+                    }
+                })
+            })?;
             (self.report)(OperationEvent::ItemDone { index });
         }
         Ok(())
@@ -631,9 +661,11 @@ impl Worker<'_> {
             let target = target.replace('\\', "/");
             writer
                 .add_symlink(&name, &target, modified)
-                .map_err(fail(path))?;
+                .map_err(fail_dest(path))?;
         } else if meta.is_dir() {
-            writer.add_dir(&name, modified, mode).map_err(fail(path))?;
+            writer
+                .add_dir(&name, modified, mode)
+                .map_err(fail_dest(path))?;
             for child in children(path)? {
                 self.add_path(writer, &child, base)?;
             }
@@ -641,19 +673,21 @@ impl Worker<'_> {
             let mut data = Cancellable {
                 inner: File::open(path).map_err(fail(path))?,
                 replies: self.replies,
+                read_failed: false,
             };
-            writer
-                .add_file(&name, meta.len(), modified, mode, &mut data)
-                .map_err(|error| {
-                    if error
-                        .get_ref()
-                        .is_some_and(|inner| inner.downcast_ref::<Cancelled>().is_some())
-                    {
-                        Stop::Cancelled
-                    } else {
-                        fail(path)(error)
-                    }
-                })?;
+            let added = writer.add_file(&name, meta.len(), modified, mode, &mut data);
+            added.map_err(|error| {
+                if error
+                    .get_ref()
+                    .is_some_and(|inner| inner.downcast_ref::<Cancelled>().is_some())
+                {
+                    Stop::Cancelled
+                } else if data.read_failed {
+                    fail(path)(error)
+                } else {
+                    fail_dest(path)(error)
+                }
+            })?;
         } else {
             return Err(failure(path, NOT_REGULAR));
         }
@@ -664,10 +698,13 @@ impl Worker<'_> {
 
 // A file being added to an archive. The writer pulls the content, so the
 // cancellation is checked here, at each read, and comes back out of the
-// writer as an error carrying `Cancelled`.
+// writer as an error carrying `Cancelled`. An error from reading the file
+// comes back out the same way as one from writing the archive, so it is
+// noted here.
 struct Cancellable<'a> {
     inner: File,
     replies: &'a Receiver<Reply>,
+    read_failed: bool,
 }
 
 #[derive(Debug)]
@@ -689,7 +726,9 @@ impl Read for Cancellable<'_> {
             }
             Ok(_) | Err(TryRecvError::Empty) => {}
         }
-        self.inner.read(buf)
+        self.inner
+            .read(buf)
+            .inspect_err(|_| self.read_failed = true)
     }
 }
 
@@ -877,7 +916,7 @@ fn creation_error(shown: &Path, error: io::Error) -> Stop {
     if error.kind() == io::ErrorKind::InvalidFilename {
         refuse_io(shown)(error)
     } else {
-        fail(shown)(error)
+        fail_dest(shown)(error)
     }
 }
 
@@ -1580,7 +1619,13 @@ mod tests {
 
         let (outcome, _, events) = run(&extract_into_dirs(&[a, b.clone()], &dest), []);
 
-        assert!(matches!(outcome, Outcome::Failed { path, .. } if path == b));
+        assert!(matches!(
+            outcome,
+            Outcome::Failed {
+                on: FailedOn::Item(1),
+                ..
+            }
+        ));
         assert_eq!(fs::read(dest.join("a").join("old.txt")).unwrap(), b"old");
         assert_eq!(fs::read(dest.join("a").join("x.txt")).unwrap(), b"x");
         assert_eq!(fs::read(dest.join("b")).unwrap(), b"file");
@@ -1602,7 +1647,13 @@ mod tests {
         );
 
         assert!(
-            matches!(&outcome, Outcome::Failed { path, .. } if *path == archive),
+            matches!(
+                &outcome,
+                Outcome::Failed {
+                    on: FailedOn::Item(0),
+                    ..
+                }
+            ),
             "{outcome:?}"
         );
         assert!(!parent.join("f.txt").exists());
@@ -2322,8 +2373,8 @@ mod tests {
 
         assert!(matches!(
             outcome,
-            Outcome::Failed { path, error, .. }
-                if path == Path::new("a.zip:/missing") && error.to_string() == "not found in the archive"
+            Outcome::Failed { on: FailedOn::Item(0), error, .. }
+                if error.to_string() == "not found in the archive"
         ));
     }
 
@@ -2502,8 +2553,8 @@ mod tests {
             assert!(
                 matches!(
                     &outcome,
-                    Outcome::Failed { path, error }
-                        if *path == Path::new(&format!("a.zip:/{name}")) && error.to_string() == message
+                    Outcome::Failed { on: FailedOn::Item(0), error, .. }
+                        if error.to_string() == message
                 ),
                 "{outcome:?}"
             );
@@ -2523,8 +2574,8 @@ mod tests {
 
         assert!(matches!(
             outcome,
-            Outcome::Failed { path, error, .. }
-                if path == text && error.to_string() == "not an archive"
+            Outcome::Failed { on: FailedOn::Item(0), error, .. }
+                if error.to_string() == "not an archive"
         ));
     }
 
@@ -2566,8 +2617,8 @@ mod tests {
 
         assert!(matches!(
             outcome,
-            Outcome::Failed { path, error, .. }
-                if path == archive && error.to_string() == "not a tar archive"
+            Outcome::Failed { on: FailedOn::Item(0), error, .. }
+                if error.to_string() == "not a tar archive"
         ));
     }
 
@@ -2665,10 +2716,10 @@ mod tests {
             [],
         );
 
-        let Outcome::Failed { path, error, .. } = outcome else {
+        let Outcome::Failed { on, error, .. } = outcome else {
             panic!("expected a failure, got {outcome:?}");
         };
-        assert_eq!(path, src.join("fifo"));
+        assert_eq!(on, source_entry(Path::new("src").join("fifo"), &dest));
         assert_eq!(error.to_string(), "not a regular file");
     }
 
@@ -2691,10 +2742,11 @@ mod tests {
             [],
         );
 
-        let Outcome::Failed { path, error, .. } = outcome else {
+        let Outcome::Failed { on, error, .. } = outcome else {
             panic!("expected a failure, got {outcome:?}");
         };
-        assert_eq!(path, file);
+        let name = OsStr::from_bytes(b"\xff.txt");
+        assert_eq!(on, source_entry(Path::new("src").join(name), &dest));
         assert_eq!(error.to_string(), "the name is not valid UTF-8");
     }
 
@@ -2714,10 +2766,10 @@ mod tests {
             [],
         );
 
-        let Outcome::Failed { path, error, .. } = outcome else {
+        let Outcome::Failed { on, error, .. } = outcome else {
             panic!("expected a failure, got {outcome:?}");
         };
-        assert_eq!(path, link);
+        assert_eq!(on, source_entry(PathBuf::from("link"), &dest));
         assert_eq!(error.to_string(), "the link target is not valid UTF-8");
     }
 
@@ -2736,6 +2788,29 @@ mod tests {
 
         assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
         assert!(!dir.path().join("backup.zip").exists());
+    }
+
+    #[test]
+    fn a_compression_that_cannot_write_its_output_fails_as_a_whole() {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"a").unwrap();
+        let file = dir.path().join("f");
+        fs::write(&file, b"f").unwrap();
+
+        let (outcome, _, _) = run(&compress(&[src], &file, "x.zip", None), []);
+
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Failed {
+                    on: FailedOn::Whole,
+                    at_destination: true,
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
     }
 
     #[test]
@@ -3393,6 +3468,16 @@ mod tests {
                 name: name.into(),
                 password: password.map(ToOwned::to_owned),
             }),
+        }
+    }
+
+    // A source of a compression into `x.zip` in `dest` that failed.
+    #[cfg(unix)]
+    fn source_entry(path: PathBuf, dest: &Path) -> FailedOn {
+        FailedOn::Entry {
+            item: 0,
+            path,
+            dest: dest.join("x.zip"),
         }
     }
 

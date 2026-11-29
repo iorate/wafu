@@ -1,5 +1,4 @@
 use std::any::Any;
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt::Display;
@@ -15,10 +14,12 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
 use wafu_core::{
-    ArchivePath, Change, Directory, Effect, Entry, IoError, IoEvent, Location, OperationEvent,
-    OperationSpec, Outcome, OuterArchive, Passwords, PreviewSource, ReadError, Reply, RequestId,
-    Side, Sources, SpawnKind, SpawnName,
+    ArchivePath, Change, Directory, Effect, Entry, FailedOn, IoError, IoEvent, Location,
+    OperationEvent, Outcome, OuterArchive, Passwords, PreviewSource, ReadError, Reply, RequestId,
+    Side, SpawnKind, SpawnName,
 };
+#[cfg(test)]
+use wafu_core::{OperationSpec, Sources};
 
 use crate::archive::{
     ArchiveEntry, LaneArchives, LevelError, NestedArchives, Stamp, dir_entry, list_dir,
@@ -309,22 +310,16 @@ impl Runtime {
                 thread::Builder::new()
                     .name("wafu-io-operation".to_owned())
                     .spawn(move || {
-                        let progress = RefCell::new(None);
-                        let report = |event: OperationEvent| {
-                            if let OperationEvent::Progress { current, .. } = &event {
-                                *progress.borrow_mut() = Some(current.clone());
-                            }
-                            on_event(IoEvent::Operation(event));
-                        };
+                        let report = |event: OperationEvent| on_event(IoEvent::Operation(event));
                         if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| {
                             #[cfg(test)]
                             assert_ne!(first_source(&spec), Path::new(PANIC_PATH), "injected");
                             run_operation(&spec, owner_window, &nested, &replies, &report);
                         })) {
-                            let path = progress.into_inner().unwrap_or_else(|| first_source(&spec));
                             on_event(IoEvent::Operation(OperationEvent::Finished(
                                 Outcome::Failed {
-                                    path,
+                                    on: FailedOn::Whole,
+                                    at_destination: false,
                                     error: panic_error(&*payload),
                                 },
                             )));
@@ -716,6 +711,7 @@ fn read_failed(error: &io::Error) -> ReadError {
 #[cfg(test)]
 const PANIC_PATH: &str = "\0panic";
 
+#[cfg(test)]
 fn first_source(spec: &OperationSpec) -> PathBuf {
     match &spec.sources {
         Sources::Paths(paths) => paths.first().cloned().unwrap_or_default(),
@@ -1813,10 +1809,10 @@ mod tests {
         else {
             panic!("expected Finished");
         };
-        let wafu_core::Outcome::Failed { path, error } = outcome else {
+        let wafu_core::Outcome::Failed { on, error, .. } = outcome else {
             panic!("expected Failed, got {outcome:?}");
         };
-        assert_eq!(path, Path::new(PANIC_PATH));
+        assert_eq!(on, wafu_core::FailedOn::Whole);
         assert!(error.to_string().starts_with("panicked: "), "{error}");
 
         runtime.run(Effect::StartOperation(wafu_core::OperationSpec {

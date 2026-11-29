@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -200,8 +200,32 @@ pub enum Outcome {
         unreadable: usize,
     },
     Failed {
-        path: PathBuf,
+        on: FailedOn,
+        /// Whether it was writing where the operation puts things (for an
+        /// `ExtractToTemp`, the temporary directory) that failed, rather than
+        /// reading or removing the sources.
+        at_destination: bool,
         error: IoError,
+    },
+}
+
+/// What a failed operation failed on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FailedOn {
+    /// Nothing narrower than the operation: the archive a compression
+    /// writes, the archive the entries are read from, or what comes before
+    /// the first item.
+    Whole,
+    /// `sources[index]` itself rather than an entry under it, such as an
+    /// archive to unpack that cannot be opened. For [`Sources::Renames`],
+    /// `index` is into `pairs`.
+    Item(usize),
+    /// An entry under `sources[item]`, with `path` and `dest` as in
+    /// [`OperationEvent::Entry`].
+    Entry {
+        item: usize,
+        path: PathBuf,
+        dest: PathBuf,
     },
 }
 
@@ -239,9 +263,8 @@ impl OperationKind {
     pub fn verb(self) -> &'static str {
         match self {
             Self::Copy => "copy",
-            Self::Move => "move",
+            Self::Move | Self::Trash => "move",
             Self::Delete => "delete",
-            Self::Trash => "trash",
             Self::Extract { .. } | Self::ExtractToTemp => "extract",
             Self::Compress => "compress",
             Self::CalculateSize | Self::CalculateSizeOnDisk => "calculate size of",
@@ -294,9 +317,9 @@ impl OperationKind {
             Self::Copy => "Copy",
             Self::Move => "Move",
             Self::Delete => "Delete",
-            Self::Trash => "Trash",
-            Self::Extract { .. } | Self::ExtractToTemp => "Extract",
-            Self::Compress => "Compress",
+            Self::Trash => "Move to the trash",
+            Self::Extract { .. } | Self::ExtractToTemp => "Extraction",
+            Self::Compress => "Compression",
             Self::CalculateSize | Self::CalculateSizeOnDisk => "Size calculation",
             Self::Find => "Find",
             Self::Rename => "Rename",
@@ -332,6 +355,7 @@ pub(crate) struct OperationLog {
     // The old name of the item a failed rename left under a temporary name,
     // and that name.
     left: Option<(String, String)>,
+    temp: Option<TempUse>,
 }
 
 impl OperationLog {
@@ -355,6 +379,7 @@ impl OperationLog {
             written: None,
             unreadable: Vec::new(),
             left: None,
+            temp: None,
         }
     }
 
@@ -376,6 +401,10 @@ impl OperationLog {
 
     pub(crate) fn set_left(&mut self, old: String, temp: String) {
         self.left = Some((old, temp));
+    }
+
+    pub(crate) fn set_temp(&mut self, temp: TempUse) {
+        self.temp = Some(temp);
     }
 
     pub(crate) fn record(&mut self, event: &OperationEvent) {
@@ -417,19 +446,10 @@ impl OperationLog {
     }
 
     pub(crate) fn lines(&self, outcome: &Outcome) -> Vec<String> {
-        let (verb, past, noun) = self.words();
-        let reason = match outcome {
-            Outcome::Cancelled => Some(format!("{noun} cancelled")),
-            Outcome::Failed { path, error } => {
-                let left = self
-                    .left
-                    .as_ref()
-                    .map(|(old, temp)| format!(" ({old} left as {temp})"))
-                    .unwrap_or_default();
-                Some(format!("Cannot {verb} {}: {error}{left}", path.display()))
-            }
-            Outcome::Completed { .. } | Outcome::Found { .. } | Outcome::Measured { .. } => None,
-        };
+        let place = self.place();
+        let place = place.as_deref();
+        let names = self.shown_names(place);
+        let reason = self.reason(outcome, place, &names);
         let mut lines = Vec::new();
         match (outcome, self.kind) {
             (
@@ -448,7 +468,7 @@ impl OperationLog {
                     let unit = plural(count, "match", "matches");
                     let pattern = self.pattern.as_deref().unwrap_or_default();
                     lines.push(format!(
-                        "{noun} stopped at {count} {unit} for \"{pattern}\" in {}",
+                        "Find stopped at {count} {unit} for \"{pattern}\" in {}",
                         self.from
                     ));
                 }
@@ -459,15 +479,18 @@ impl OperationLog {
                 | OperationKind::CalculateSize
                 | OperationKind::CalculateSizeOnDisk,
             ) => lines.extend(reason),
+            (_, OperationKind::ExtractToTemp) => {
+                self.temp_entry_lines(&mut lines);
+                lines.extend(reason);
+            }
             (_, OperationKind::Compress) => match reason {
                 Some(reason) => lines.push(reason),
                 None => self.compressed_lines(&mut lines),
             },
             _ => {
-                let place = self.place();
-                let names = self.shown_names(place.as_deref());
-                let whereabouts = self.whereabouts(place.as_deref());
-                self.entry_lines(place.as_deref(), &mut lines);
+                let past = self.words().1;
+                let whereabouts = self.whereabouts(place);
+                self.entry_lines(place, &mut lines);
                 lines.extend(reason);
                 let done = pick(&names, &self.done);
                 if !done.is_empty() {
@@ -485,11 +508,62 @@ impl OperationLog {
         lines
     }
 
+    fn reason(&self, outcome: &Outcome, place: Option<&str>, names: &[String]) -> Option<String> {
+        let (verb, _, noun) = self.words();
+        match outcome {
+            Outcome::Cancelled => Some(format!("{noun} cancelled")),
+            Outcome::Failed {
+                on,
+                at_destination,
+                error,
+            } => {
+                if let Some(temp) = &self.temp {
+                    return Some(self.temp_failure(temp, on, *at_destination, error));
+                }
+                let (subject, whereabouts) = match on {
+                    FailedOn::Whole => (Subject::all(names).to_string(), self.whereabouts(place)),
+                    FailedOn::Item(index) => (
+                        names.get(*index).cloned().unwrap_or_default(),
+                        self.whereabouts(place),
+                    ),
+                    FailedOn::Entry { item, path, dest } => (
+                        self.entry_path(*item, path, place).display().to_string(),
+                        self.entry_whereabouts(place, dest),
+                    ),
+                };
+                let side = if *at_destination && self.goes_to_a_path() {
+                    " at the destination"
+                } else {
+                    ""
+                };
+                let left = self
+                    .left
+                    .as_ref()
+                    .map(|(old, temp)| format!(" ({old} left as {temp})"))
+                    .unwrap_or_default();
+                Some(format!(
+                    "Cannot {verb} {subject}{whereabouts}: {error}{side}{left}"
+                ))
+            }
+            Outcome::Completed { skipped } => self.temp.as_ref().map(|temp| {
+                format!(
+                    "Cannot {}: {skipped} {} skipped",
+                    self.temp_head(temp),
+                    plural(*skipped, "entry was", "entries were")
+                )
+            }),
+            Outcome::Found { .. } | Outcome::Measured { .. } => None,
+        }
+    }
+
     fn words(&self) -> (&'static str, &'static str, &'static str) {
-        if self.pasted.is_some() {
-            ("paste", "Pasted", "Paste")
-        } else {
-            (self.kind.verb(), self.kind.past(), self.kind.noun())
+        match &self.temp {
+            Some(TempUse::Edit) => ("edit", "", "Edit"),
+            Some(TempUse::Open) => ("open", "", "Opening"),
+            Some(TempUse::Run) => ("run", "", "Run"),
+            Some(TempUse::Start(_)) => ("start", "", "Command"),
+            None if self.pasted.is_some() => ("paste", "Pasted", "Paste"),
+            None => (self.kind.verb(), self.kind.past(), self.kind.noun()),
         }
     }
 
@@ -523,24 +597,71 @@ impl OperationLog {
         match self.kind {
             OperationKind::Delete => from,
             OperationKind::Trash => format!("{from} to the trash"),
-            OperationKind::Rename => format!(" in {}", self.from),
-            _ => format!("{from} to {}", self.dest().display()),
+            OperationKind::Rename
+            | OperationKind::CalculateSize
+            | OperationKind::CalculateSizeOnDisk
+            | OperationKind::Find => format!(" in {}", self.from),
+            OperationKind::Compress => format!("{from} to {}", self.output_path().display()),
+            OperationKind::Copy
+            | OperationKind::Move
+            | OperationKind::Extract { .. }
+            | OperationKind::ExtractToTemp => format!("{from} to {}", self.dest().display()),
         }
+    }
+
+    fn entry_whereabouts(&self, place: Option<&str>, dest: &Path) -> String {
+        match self.kind {
+            OperationKind::Copy
+            | OperationKind::Move
+            | OperationKind::Extract { .. }
+            | OperationKind::Compress => {
+                format!("{} to {}", self.entry_from(place), dest.display())
+            }
+            OperationKind::Delete
+            | OperationKind::Trash
+            | OperationKind::ExtractToTemp
+            | OperationKind::CalculateSize
+            | OperationKind::CalculateSizeOnDisk
+            | OperationKind::Find
+            | OperationKind::Rename => self.whereabouts(place),
+        }
+    }
+
+    // An entry of an archive on disk is named inside the archive, which
+    // stands for where it came from.
+    fn entry_from(&self, place: Option<&str>) -> String {
+        let unpacked =
+            matches!(self.kind, OperationKind::Extract { .. }) && !self.from.in_archive();
+        place
+            .filter(|_| !unpacked)
+            .map(|place| format!(" from {place}"))
+            .unwrap_or_default()
+    }
+
+    fn goes_to_a_path(&self) -> bool {
+        matches!(
+            self.kind,
+            OperationKind::Copy
+                | OperationKind::Move
+                | OperationKind::Extract { .. }
+                | OperationKind::Compress
+        )
     }
 
     fn dest(&self) -> &Path {
         self.dest.as_deref().unwrap_or(Path::new(""))
     }
 
+    fn output_path(&self) -> &Path {
+        self.written
+            .as_ref()
+            .map(|(path, _)| path.as_path())
+            .or(self.output.as_deref())
+            .unwrap_or(Path::new(""))
+    }
+
     fn entry_lines(&self, place: Option<&str>, lines: &mut Vec<String>) {
-        // An entry of an archive on disk is named inside the archive, which
-        // stands for where it came from.
-        let unpacked =
-            matches!(self.kind, OperationKind::Extract { .. }) && !self.from.in_archive();
-        let entry_from = place
-            .filter(|_| !unpacked)
-            .map(|place| format!(" from {place}"))
-            .unwrap_or_default();
+        let entry_from = self.entry_from(place);
         let more_from = place
             .map(|place| format!(" from {place}"))
             .unwrap_or_default();
@@ -551,7 +672,7 @@ impl OperationLog {
                 .filter(|entry| entry.fate.verb() == verb)
                 .collect();
             for entry in entries.iter().take(LIST_LIMIT) {
-                let path = self.entry_path(entry, place);
+                let path = self.entry_path(entry.item, &entry.path, place);
                 let path = path.display();
                 let to = entry.dest.display();
                 lines.push(match &entry.fate {
@@ -564,7 +685,7 @@ impl OperationLog {
                     EntryFate::Replaced => format!("{verb} {path}{entry_from} to {to}"),
                     EntryFate::Renamed(name) => format!(
                         "{verb} {path} \u{2192} {}{entry_from} to {to}",
-                        name.to_string_lossy()
+                        renamed(&path.to_string(), name)
                     ),
                 });
             }
@@ -579,34 +700,90 @@ impl OperationLog {
         }
     }
 
-    fn entry_path(&self, entry: &EntryRecord, place: Option<&str>) -> PathBuf {
+    fn entry_path(&self, item: usize, path: &Path, place: Option<&str>) -> PathBuf {
         match (&self.pasted, place) {
             (Some(sources), None) => sources
-                .get(entry.item)
+                .get(item)
                 .and_then(|source| source.parent())
-                .map_or_else(|| entry.path.clone(), |dir| dir.join(&entry.path)),
-            _ => entry.path.clone(),
+                .map_or_else(|| path.to_path_buf(), |dir| dir.join(path)),
+            _ => path.to_path_buf(),
+        }
+    }
+
+    fn temp_head(&self, temp: &TempUse) -> String {
+        if let TempUse::Start(name) = temp {
+            return format!(
+                "start {name} on {} in {}",
+                Subject::all(self.names.as_slice()),
+                self.from
+            );
+        }
+        let paths: Vec<String> = self
+            .names
+            .iter()
+            .map(|name| self.from.child_display(OsStr::new(name)))
+            .collect();
+        format!("{} {}", self.words().0, Subject::all(paths.as_slice()))
+    }
+
+    fn temp_failure(
+        &self,
+        temp: &TempUse,
+        on: &FailedOn,
+        at_destination: bool,
+        error: &IoError,
+    ) -> String {
+        let failed = match on {
+            FailedOn::Whole => None,
+            FailedOn::Item(index) => self.names.get(*index).cloned(),
+            FailedOn::Entry { path, .. } => Some(path.display().to_string()),
+        };
+        let prefix = failed
+            .filter(|failed| {
+                matches!(temp, TempUse::Start(_))
+                    && !(self.names.len() == 1 && self.names[0] == *failed)
+            })
+            .map(|failed| format!("{failed}: "))
+            .unwrap_or_default();
+        let side = if at_destination {
+            " in the temporary directory"
+        } else {
+            ""
+        };
+        format!("Cannot {}: {prefix}{error}{side}", self.temp_head(temp))
+    }
+
+    fn temp_entry_lines(&self, lines: &mut Vec<String>) {
+        let skipped: Vec<(&Path, &IoError)> = self
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.fate {
+                EntryFate::Unwritable(error) => Some((entry.path.as_path(), error)),
+                EntryFate::Skipped | EntryFate::Replaced | EntryFate::Renamed(_) => None,
+            })
+            .collect();
+        for (path, error) in skipped.iter().take(LIST_LIMIT) {
+            let path = self.from.child_display(path.as_os_str());
+            lines.push(format!("Skipped {path}: {error}"));
+        }
+        let more = skipped.len().saturating_sub(LIST_LIMIT);
+        if more > 0 {
+            let unit = plural(more, "entry", "entries");
+            lines.push(format!("Skipped {more} more {unit} in {}", self.from));
         }
     }
 
     fn compressed_lines(&self, lines: &mut Vec<String>) {
         let subject = Subject::all(self.names.as_slice());
-        let from = &self.from;
+        let whereabouts = self.whereabouts(Some(&self.from.to_string()));
         let Some((path, replace)) = &self.written else {
-            let output = self.output.as_deref().unwrap_or(Path::new(""));
-            lines.push(format!(
-                "Skipped {subject} from {from} to {}: already exists",
-                output.display()
-            ));
+            lines.push(format!("Skipped {subject}{whereabouts}: already exists"));
             return;
         };
         if *replace {
             lines.push(format!("Replaced {}", path.display()));
         }
-        lines.push(format!(
-            "Compressed {subject} from {from} to {}",
-            path.display()
-        ));
+        lines.push(format!("Compressed {subject}{whereabouts}"));
     }
 
     fn size_line(&self, files: usize, directories: usize, bytes: u64, unreadable: usize) -> String {
@@ -645,6 +822,15 @@ impl OperationLog {
             lines.push(format!("Skipped {more} more {unit} in {}", self.from));
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TempUse {
+    Edit,
+    Open,
+    Run,
+    // A program started on them, by the name the log gives it.
+    Start(String),
 }
 
 pub(crate) struct Subject<'a, T> {
@@ -710,6 +896,15 @@ fn pick<'a>(names: &'a [String], flags: &[bool]) -> Vec<&'a String> {
         .zip(flags)
         .filter_map(|(name, &flag)| flag.then_some(name))
         .collect()
+}
+
+// Swaps the name as text, which keeps the separators the path came with:
+// those of a place inside an archive are not the platform's.
+fn renamed(path: &str, name: &OsStr) -> String {
+    let dir = path
+        .rfind(std::path::is_separator)
+        .map_or("", |end| &path[..=end]);
+    format!("{dir}{}", name.to_string_lossy())
 }
 
 #[cfg(test)]
@@ -823,15 +1018,16 @@ mod tests {
     fn a_stop_is_said_before_what_was_done() {
         let mut log = done(log(OperationKind::Copy, &["a", "b", "c"]), &[0]);
         log.record(&OperationEvent::ItemPartly { index: 1 });
-        let failed = Outcome::Failed {
-            path: PathBuf::from("/s/b/x"),
-            error: IoError::new("denied"),
-        };
+        let failed = failed_entry(1, &Path::new("b").join("x"), false);
 
         assert_eq!(
             log.lines(&failed),
             [
-                "Cannot copy /s/b/x: denied",
+                format!(
+                    "Cannot copy {} from /s to /d: denied",
+                    Path::new("b").join("x").display()
+                )
+                .as_str(),
                 "Copied 1 of 3 items (a) from /s to /d",
                 "Partly copied b from /s to /d",
             ]
@@ -847,7 +1043,93 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_rename_says_which_item_it_left_under_a_temporary_name() {
+    fn a_failure_at_the_destination_is_said_only_where_the_line_names_one() {
+        let line = |kind| log(kind, &["a"]).lines(&failed_entry(0, Path::new("a"), true));
+
+        assert_eq!(
+            line(OperationKind::Copy),
+            ["Cannot copy a from /s to /d: denied at the destination"]
+        );
+        assert_eq!(
+            line(OperationKind::Extract { into_dir: false }),
+            ["Cannot extract a to /d: denied at the destination"]
+        );
+        assert_eq!(
+            line(OperationKind::Trash),
+            ["Cannot move a from /s to the trash: denied"]
+        );
+        assert_eq!(
+            line(OperationKind::Delete),
+            ["Cannot delete a from /s: denied"]
+        );
+    }
+
+    #[test]
+    fn a_failure_of_no_one_entry_names_the_items_it_concerns() {
+        let failed = |on| Outcome::Failed {
+            on,
+            at_destination: false,
+            error: IoError::new("broken"),
+        };
+        let from = Location::archive_root(PathBuf::from("/s/a.zip"), Some(ArchiveFormat::Zip))
+            .child("dir");
+        let from_archive = OperationLog::new(
+            OperationKind::Copy,
+            from,
+            Some(PathBuf::from("/d")),
+            vec!["b.txt".to_owned(), "sub".to_owned()],
+        );
+        let extract = log(
+            OperationKind::Extract { into_dir: true },
+            &["a.zip", "b.zip"],
+        );
+
+        assert_eq!(
+            from_archive.lines(&failed(FailedOn::Whole)),
+            ["Cannot copy 2 items (b.txt, sub) from a.zip:/dir to /d: broken"]
+        );
+        assert_eq!(
+            from_archive.lines(&failed(FailedOn::Item(1))),
+            ["Cannot copy sub from a.zip:/dir to /d: broken"]
+        );
+        assert_eq!(
+            extract.lines(&failed(FailedOn::Item(1))),
+            ["Cannot extract b.zip from /s to /d: broken"]
+        );
+    }
+
+    #[test]
+    fn a_failed_entry_of_an_archive_goes_where_its_archive_unpacks() {
+        let failed = |path: &str, dest: &str| Outcome::Failed {
+            on: FailedOn::Entry {
+                item: 0,
+                path: PathBuf::from(path),
+                dest: PathBuf::from(dest),
+            },
+            at_destination: true,
+            error: IoError::new("full"),
+        };
+        let on_disk = log(OperationKind::Extract { into_dir: true }, &["a.zip"]);
+        let from = Location::archive_root(PathBuf::from("/s/a.zip"), Some(ArchiveFormat::Zip));
+        let nested = OperationLog::new(
+            OperationKind::Extract { into_dir: true },
+            from,
+            Some(PathBuf::from("/d")),
+            vec!["inner.zip".to_owned()],
+        );
+
+        assert_eq!(
+            on_disk.lines(&failed("a.zip:/dir/x.txt", "/d/a")),
+            ["Cannot extract a.zip:/dir/x.txt to /d/a: full at the destination"]
+        );
+        assert_eq!(
+            nested.lines(&failed("inner.zip:/x/y", "/d/inner")),
+            ["Cannot extract inner.zip:/x/y from a.zip:/ to /d/inner: full at the destination"]
+        );
+    }
+
+    #[test]
+    fn a_failed_rename_names_the_pair_and_the_item_left_under_a_temporary_name() {
         let mut log = done(
             log(OperationKind::Rename, &["a \u{2192} b", "b \u{2192} a"]),
             &[],
@@ -856,10 +1138,11 @@ mod tests {
 
         assert_eq!(
             log.lines(&Outcome::Failed {
-                path: PathBuf::from("/s/t.tmp"),
+                on: FailedOn::Item(1),
+                at_destination: false,
                 error: IoError::new("busy"),
             }),
-            ["Cannot rename /s/t.tmp: busy (a left as t.tmp)"]
+            ["Cannot rename b \u{2192} a in /s: busy (a left as t.tmp)"]
         );
     }
 
@@ -884,11 +1167,15 @@ mod tests {
             "Paste cancelled"
         );
         assert_eq!(
-            paste(&["/a/x"]).lines(&Outcome::Failed {
-                path: PathBuf::from("/a/x"),
-                error: IoError::new("busy"),
-            })[0],
-            "Cannot paste /a/x: busy"
+            paste(&["/a/x", "/a/y"]).lines(&failed_entry(1, Path::new("y"), false))[0],
+            "Cannot paste y from /a to /d: denied"
+        );
+        assert_eq!(
+            paste(&["/a/x", "/b/y"]).lines(&failed_entry(1, Path::new("y"), false))[0],
+            format!(
+                "Cannot paste {} to /d: denied",
+                Path::new("/b").join("y").display()
+            )
         );
     }
 
@@ -897,7 +1184,8 @@ mod tests {
         let mut log = log(OperationKind::Copy, &["docs"]);
         for (name, fate) in [
             ("r1", EntryFate::Replaced),
-            ("n1", EntryFate::Renamed(OsString::from("n1 (2)"))),
+            ("docs/n1", EntryFate::Renamed(OsString::from("n1 (2)"))),
+            ("n2", EntryFate::Renamed(OsString::from("n2 (2)"))),
             ("s1", EntryFate::Skipped),
             ("s2", EntryFate::Unwritable(IoError::new("bad name"))),
             ("r2", EntryFate::Replaced),
@@ -913,7 +1201,8 @@ mod tests {
                 "Skipped s2 from /s to /d: bad name",
                 "Replaced r1 from /s to /d",
                 "Replaced r2 from /s to /d",
-                "Renamed n1 \u{2192} n1 (2) from /s to /d",
+                "Renamed docs/n1 \u{2192} docs/n1 (2) from /s to /d",
+                "Renamed n2 \u{2192} n2 (2) from /s to /d",
                 "Copied docs from /s to /d",
             ]
         );
@@ -1026,12 +1315,47 @@ mod tests {
             compress(None).lines(&completed()),
             ["Skipped 2 items (a, b) from /s to /d/out.zip: already exists"]
         );
+    }
+
+    #[test]
+    fn a_failed_compression_names_the_source_it_could_not_read_or_else_all() {
+        let compress = |written: Option<&str>| {
+            let mut log = log(OperationKind::Compress, &["a", "b"]);
+            log.set_output(PathBuf::from("/d/out.zip"));
+            if let Some(path) = written {
+                log.record(&OperationEvent::Output {
+                    path: PathBuf::from(path),
+                    replace: true,
+                });
+            }
+            log
+        };
+        let output = Outcome::Failed {
+            on: FailedOn::Whole,
+            at_destination: true,
+            error: IoError::new("full"),
+        };
+        let source = Outcome::Failed {
+            on: FailedOn::Entry {
+                item: 0,
+                path: PathBuf::from("a"),
+                dest: PathBuf::from("/d/out (2).zip"),
+            },
+            at_destination: false,
+            error: IoError::new("denied"),
+        };
+
         assert_eq!(
-            compress(Some(("/d/out.zip", true))).lines(&Outcome::Failed {
-                path: PathBuf::from("/d/out.zip"),
-                error: IoError::new("full"),
-            }),
-            ["Cannot compress /d/out.zip: full"]
+            compress(Some("/d/out (2).zip")).lines(&output),
+            ["Cannot compress 2 items (a, b) from /s to /d/out (2).zip: full at the destination"]
+        );
+        assert_eq!(
+            compress(None).lines(&output),
+            ["Cannot compress 2 items (a, b) from /s to /d/out.zip: full at the destination"]
+        );
+        assert_eq!(
+            compress(Some("/d/out (2).zip")).lines(&source),
+            ["Cannot compress a from /s to /d/out (2).zip: denied"]
         );
     }
 
@@ -1083,6 +1407,79 @@ mod tests {
     }
 
     #[test]
+    fn a_temporary_extraction_that_fails_names_the_command_and_what_it_was_run_on() {
+        let failed = |on, at_destination| Outcome::Failed {
+            on,
+            at_destination,
+            error: IoError::new("full"),
+        };
+        let entry = |path: &str| FailedOn::Entry {
+            item: 0,
+            path: PathBuf::from(path),
+            dest: PathBuf::from("/tmp/w"),
+        };
+        let edit = temp(TempUse::Edit, &["b.txt"]);
+        let one = temp(TempUse::Start("$term".to_owned()), &["b.txt"]);
+        let two = temp(TempUse::Start("$term".to_owned()), &["b.txt", "c.txt"]);
+
+        assert_eq!(
+            edit.lines(&failed(entry("b.txt"), true)),
+            ["Cannot edit a.zip:/dir/b.txt: full in the temporary directory"]
+        );
+        assert_eq!(
+            one.lines(&failed(entry("b.txt"), true)),
+            ["Cannot start $term on b.txt in a.zip:/dir: full in the temporary directory"]
+        );
+        assert_eq!(
+            one.lines(&failed(entry("b.txt/x.txt"), true)),
+            [
+                "Cannot start $term on b.txt in a.zip:/dir: b.txt/x.txt: full in the temporary directory"
+            ]
+        );
+        assert_eq!(
+            two.lines(&failed(entry("b.txt"), true)),
+            [
+                "Cannot start $term on 2 items (b.txt, c.txt) in a.zip:/dir: b.txt: full in the temporary directory"
+            ]
+        );
+        assert_eq!(
+            two.lines(&failed(FailedOn::Item(1), false)),
+            ["Cannot start $term on 2 items (b.txt, c.txt) in a.zip:/dir: c.txt: full"]
+        );
+        assert_eq!(
+            two.lines(&failed(FailedOn::Whole, false)),
+            ["Cannot start $term on 2 items (b.txt, c.txt) in a.zip:/dir: full"]
+        );
+    }
+
+    #[test]
+    fn a_temporary_extraction_lists_what_it_skipped_before_saying_it_did_not_start() {
+        let mut edit = temp(TempUse::Edit, &["c.txt"]);
+        for n in 0..11 {
+            edit.record(&entry(
+                &format!("x{n}"),
+                "/tmp/w",
+                EntryFate::Unwritable(IoError::new("unsafe")),
+            ));
+        }
+        let two = temp(TempUse::Start("$term".to_owned()), &["b.txt", "c.txt"]);
+
+        let lines = edit.lines(&Outcome::Completed { skipped: 11 });
+        assert_eq!(lines.len(), 12);
+        assert_eq!(lines[0], "Skipped a.zip:/dir/x0: unsafe");
+        assert_eq!(lines[9], "Skipped a.zip:/dir/x9: unsafe");
+        assert_eq!(lines[10], "Skipped 1 more entry in a.zip:/dir");
+        assert_eq!(
+            lines[11],
+            "Cannot edit a.zip:/dir/c.txt: 11 entries were skipped"
+        );
+        assert_eq!(
+            two.lines(&Outcome::Completed { skipped: 1 }),
+            ["Cannot start $term on 2 items (b.txt, c.txt) in a.zip:/dir: 1 entry was skipped"]
+        );
+    }
+
+    #[test]
     fn a_cancelled_size_says_only_that() {
         assert_eq!(
             log(OperationKind::CalculateSizeOnDisk, &["a"]).lines(&Outcome::Cancelled),
@@ -1099,6 +1496,19 @@ mod tests {
         )
     }
 
+    fn temp(usage: TempUse, names: &[&str]) -> OperationLog {
+        let from = Location::archive_root(PathBuf::from("/s/a.zip"), Some(ArchiveFormat::Zip))
+            .child("dir");
+        let mut log = OperationLog::new(
+            OperationKind::ExtractToTemp,
+            from,
+            None,
+            names.iter().map(|&name| name.to_owned()).collect(),
+        );
+        log.set_temp(usage);
+        log
+    }
+
     fn done(mut log: OperationLog, indices: &[usize]) -> OperationLog {
         for &index in indices {
             log.record(&OperationEvent::ItemDone { index });
@@ -1112,6 +1522,18 @@ mod tests {
             path: PathBuf::from(path),
             dest: PathBuf::from(dest),
             fate,
+        }
+    }
+
+    fn failed_entry(item: usize, path: &Path, at_destination: bool) -> Outcome {
+        Outcome::Failed {
+            on: FailedOn::Entry {
+                item,
+                path: path.to_path_buf(),
+                dest: PathBuf::from("/d"),
+            },
+            at_destination,
+            error: IoError::new("denied"),
         }
     }
 

@@ -1,5 +1,5 @@
 use std::mem::{Discriminant, discriminant};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{App, Effect, MouseInput, Side};
@@ -34,8 +34,12 @@ impl App {
             .as_os_str()
             .is_empty()
         {
-            self.log
-                .push(AppError::NoOtherLocation { verb: "compare" }.to_string());
+            self.log.push(
+                AppError::NoOtherLocation {
+                    command: Command::MarkCompare,
+                }
+                .to_string(),
+            );
             return;
         }
         self.popup = Some(Popup::Compare(ComparePopup::new(self.compare)));
@@ -641,8 +645,13 @@ impl App {
             self.popup = Some(Popup::Conflict(ConflictPopup::new(source, dest, all)));
         } else if let Some(problem) = name_problem(&name, self.os) {
             let error = AppError::BadNewName {
-                path: source.clone(),
-                name,
+                dir: dest.parent().map(Path::to_path_buf).unwrap_or_default(),
+                old: dest
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                new: name,
                 reason: problem.reason(),
             };
             self.log.push(error.to_string());

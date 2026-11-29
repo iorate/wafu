@@ -108,7 +108,7 @@ fn copy_without_a_location_on_the_other_side_is_logged() {
     assert_eq!(harness.take_effects(), vec![]);
     assert_eq!(
         harness.log().last().map(String::as_str),
-        Some("Cannot copy: the other pane has no location")
+        Some("Cannot run copy: the other pane has no location")
     );
 }
 
@@ -447,10 +447,7 @@ fn rename_in_a_conflict_to_a_path_goes_back_with_an_error() {
     assert_eq!(harness.take_effects(), vec![]);
     assert_eq!(
         harness.log().last().unwrap(),
-        &format!(
-            "Cannot rename {} to ../b: contains a separator",
-            path(LEFT, "a").display()
-        )
+        &format!("Cannot rename a \u{2192} ../b in {RIGHT}: contains a separator")
     );
 }
 
@@ -1015,8 +1012,8 @@ fn rename_to_a_path_is_an_error() {
     assert_eq!(
         harness.log().last().unwrap(),
         &format!(
-            "Cannot rename {} to b/c: contains a separator",
-            shown(LEFT, "a")
+            "Cannot rename a \u{2192} b/c in {}: contains a separator",
+            shown_place(LEFT)
         )
     );
 }
@@ -1195,7 +1192,7 @@ fn a_failed_rename_only_logs() {
 
     assert_eq!(
         harness.log().last().cloned(),
-        Some(format!("Cannot rename {}: busy", path(LEFT, "z").display()))
+        Some(format!("Cannot rename z \u{2192} a in {LEFT}: busy"))
     );
     assert_eq!(harness.take_effects(), vec![]);
 }
@@ -1290,8 +1287,8 @@ fn new_dir_refuses_a_path_that_leads_out_of_the_directory() {
         assert_eq!(
             harness.log().last().cloned(),
             Some(format!(
-                "Cannot create {}: invalid name",
-                path(&shown_place(LEFT), name).display()
+                "Cannot create directory {name} in {}: invalid name",
+                shown_place(LEFT)
             )),
             "{name}"
         );
@@ -1392,8 +1389,8 @@ fn a_failed_new_dir_is_logged() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot create {}: already exists",
-            path(LEFT, "x").display()
+            "Cannot create directory x in {}: already exists",
+            shown_place(LEFT)
         ))
     );
 }
@@ -1438,8 +1435,8 @@ fn new_file_refuses_a_name_that_is_a_path() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot create {}: contains a separator",
-            path(&shown_place(LEFT), "sub/n.txt").display()
+            "Cannot create sub/n.txt in {}: contains a separator",
+            shown_place(LEFT)
         ))
     );
 }
@@ -1599,8 +1596,8 @@ fn new_text_on_an_existing_name_only_logs() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot create {}: already exists",
-            path(LEFT, "a").display()
+            "Cannot create a in {}: already exists",
+            shown_place(LEFT)
         ))
     );
     harness.changed_result(Change::FileCreated(path(LEFT, "a")), None);
@@ -2060,7 +2057,9 @@ fn log_copy_copies_every_kept_line_and_nothing_when_empty() {
     assert_eq!(
         harness.take_effects(),
         vec![Effect::Clipboard {
-            text: "Cannot copy to the clipboard: one\nCannot copy to the clipboard: two".to_owned(),
+            text: "Cannot copy the log to the clipboard: one\n\
+                   Cannot copy the log to the clipboard: two"
+                .to_owned(),
             about: ClipboardText::Log,
         }]
     );
@@ -2290,7 +2289,7 @@ fn clipboard_copies_are_logged_with_what_was_copied_and_where_it_is() {
     }));
     assert_eq!(
         harness.log().last().unwrap(),
-        "Cannot copy to the clipboard: no clipboard"
+        "Cannot copy the log to the clipboard: no clipboard"
     );
 }
 
@@ -2353,7 +2352,9 @@ fn a_failed_copy_files_is_logged() {
 
     assert_eq!(
         harness.log(),
-        ["Cannot copy to the clipboard: no clipboard"]
+        [format!(
+            "Cannot copy a from {LEFT} to the clipboard: no clipboard"
+        )]
     );
 }
 
@@ -2448,8 +2449,7 @@ fn drag_refuses_a_link_among_the_marks() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot drag {}: a link cannot be dragged to another application",
-            path(WIN_LEFT, "b").display()
+            "Cannot drag: b in {WIN_LEFT} is a link, which cannot be dragged to another application"
         )]
     );
 }
@@ -2464,8 +2464,8 @@ fn drag_on_windows_refuses_a_name_ending_with_a_dot() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot drag {}: ends with a dot or a space, which Windows does not allow",
-            path(WIN_LEFT, "notes.").display()
+            "Cannot drag: notes. in {WIN_LEFT} ends with a dot or a space, \
+             which Windows does not allow"
         )]
     );
 }
@@ -2491,8 +2491,8 @@ fn a_failed_drag_is_logged_with_its_target_and_a_finished_one_is_not() {
     assert_eq!(
         harness.log(),
         [
-            format!("Cannot drag {}: busy", path(WIN_LEFT, "a").display()),
-            "Cannot drag 2 items: busy".to_owned(),
+            format!("Cannot drag a from {WIN_LEFT}: busy"),
+            format!("Cannot drag 2 items (a, b) from {WIN_LEFT}: busy"),
         ]
     );
 }
@@ -2570,7 +2570,7 @@ fn paste_files_without_a_location_is_logged() {
     assert_eq!(harness.take_effects(), vec![]);
     assert_eq!(
         harness.log().last().map(String::as_str),
-        Some("Cannot paste: the pane has no location")
+        Some("Cannot run paste_files: the pane has no location")
     );
 }
 
@@ -2585,7 +2585,10 @@ fn a_clipboard_without_files_is_logged() {
     }));
 
     assert_eq!(harness.take_effects(), vec![]);
-    assert_eq!(harness.log(), ["Cannot paste: the clipboard has no files"]);
+    assert_eq!(
+        harness.log(),
+        ["Cannot run paste_files: the clipboard has no files"]
+    );
 }
 
 #[test]
@@ -2615,7 +2618,7 @@ fn files_read_from_the_clipboard_during_an_operation_are_not_pasted() {
 
     assert_eq!(
         harness.log(),
-        ["Cannot paste: another command is in progress"]
+        ["Cannot run paste_files: another command is in progress"]
     );
 }
 
@@ -2633,7 +2636,7 @@ fn files_read_from_the_clipboard_under_a_popup_are_not_pasted() {
     assert_eq!(harness.take_effects(), vec![]);
     assert_eq!(
         harness.log(),
-        ["Cannot paste: another command is in progress"]
+        ["Cannot run paste_files: another command is in progress"]
     );
 }
 
@@ -2656,8 +2659,8 @@ fn copy_files_refuses_a_link_among_the_marks() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot copy {}: a link cannot be put on the clipboard",
-            path(&shown_place(LEFT), "b").display()
+            "Cannot run copy_files: b in {} is a link, which cannot be put on the clipboard",
+            shown_place(LEFT)
         )]
     );
 }
@@ -2672,8 +2675,8 @@ fn copy_files_on_windows_refuses_a_name_ending_with_a_dot() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot copy {}: ends with a dot or a space, which Windows does not allow",
-            path(WIN_LEFT, "notes.").display()
+            "Cannot run copy_files: notes. in {WIN_LEFT} ends with a dot or a space, \
+             which Windows does not allow"
         ))
     );
 }
@@ -2690,17 +2693,17 @@ fn delete_on_windows_refuses_a_name_ending_with_a_dot() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot delete {}: ends with a dot or a space, which Windows does not allow",
-            path(WIN_LEFT, "notes.").display()
+            "Cannot run delete: notes. in {WIN_LEFT} ends with a dot or a space, \
+             which Windows does not allow"
         ))
     );
 }
 
 #[test]
-fn one_such_name_among_the_marks_refuses_the_whole_command() {
+fn such_names_among_the_marks_refuse_the_whole_command_and_are_all_named() {
     let mut harness = Harness::start_on(Os::Windows, WIN_LEFT, WIN_RIGHT);
     harness.load(Side::Left, vec![file("a"), file("b."), file("c.")]);
-    for _ in 0..3 {
+    for _ in 0..4 {
         harness.press("Space");
     }
     harness.take_effects();
@@ -2711,8 +2714,8 @@ fn one_such_name_among_the_marks_refuses_the_whole_command() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot trash {}: ends with a dot or a space, which Windows does not allow",
-            path(WIN_LEFT, "b.").display()
+            "Cannot run trash: 2 items (b., c.) in {WIN_LEFT} end with a dot or a space, \
+             which Windows does not allow"
         )]
     );
 }
@@ -2739,8 +2742,8 @@ fn shell_menu_refuses_a_name_ending_with_a_dot() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot show the shell menu for {}: ends with a dot or a space, which Windows does not allow",
-            path(WIN_LEFT, "notes.").display()
+            "Cannot run shell_menu: notes. in {WIN_LEFT} ends with a dot or a space, \
+             which Windows does not allow"
         )]
     );
 }
@@ -2755,8 +2758,8 @@ fn rename_refuses_an_original_name_ending_with_a_dot() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot rename {}: ends with a dot or a space, which Windows does not allow",
-            path(WIN_LEFT, "notes.").display()
+            "Cannot rename notes. in {WIN_LEFT}: ends with a dot or a space, \
+             which Windows does not allow"
         )]
     );
 }
@@ -2790,8 +2793,8 @@ fn a_command_line_with_paths_refuses_a_name_ending_with_a_dot() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot run a command on {}: ends with a dot or a space, which Windows does not allow",
-            path(WIN_LEFT, "notes.").display()
+            "Cannot run run_command_line: notes. in {WIN_LEFT} ends with a dot or a space, \
+             which Windows does not allow"
         )]
     );
 }
@@ -2828,7 +2831,6 @@ fn commands_on_the_cursor_entry_refuse_a_name_ending_with_a_dot() {
         ("Ctrl+Enter", "open"),
         ("E", "edit"),
         ("X", "run"),
-        ("Shift+R", "rename"),
     ] {
         let mut harness = windows_with(file("notes."));
 
