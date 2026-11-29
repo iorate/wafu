@@ -419,6 +419,7 @@ fn e_closes_the_preview_and_opens_the_shown_file_in_the_editor_whatever_is_marke
             program: "xdg-open".to_owned(),
             args: vec![OsString::from(shown(LEFT, "zzz.txt"))],
             cwd: PathBuf::from(LEFT),
+            extracted_from: None,
         }]
     );
 }

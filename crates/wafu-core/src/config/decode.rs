@@ -37,20 +37,33 @@ pub(super) fn parse_layers<'a>(
     os: Os,
 ) -> Result<(Config, Vec<Diagnostic>), (usize, SyntaxError)> {
     let mut merged = Table::new();
+    let mut origin = None;
     let mut diagnostics = Vec::new();
     let mut bookmarks_dir = Path::new("");
     for (index, (file, text)) in files.into_iter().enumerate() {
         let mut table = parse_table(text).map_err(|error| (index, error))?;
-        take_extends(&mut table, &mut diagnostics);
+        take_extends(&mut table, |path, expected| {
+            diagnostics.push(Diagnostic {
+                file: file.to_path_buf(),
+                path,
+                kind: DiagnosticKind::InvalidValue {
+                    expected: expected.to_owned(),
+                },
+            });
+        });
         // Arrays replace wholesale in the merge, so every bookmark comes from
         // the last file that has them.
         if table.contains_key("bookmarks") {
             bookmarks_dir = file.parent().unwrap_or(file);
         }
-        merge(&mut merged, table);
+        let origin = origin.get_or_insert_with(|| Origin::new(file));
+        merge(&mut merged, table, origin, file);
     }
     let mut config = Config::default_for(os);
-    let mut root = Reader::new(merged, String::new(), &mut diagnostics);
+    let Some(origin) = origin else {
+        return Ok((config, diagnostics));
+    };
+    let mut root = Reader::new(merged, String::new(), &mut diagnostics, &origin);
     read_filelist(&mut root, &mut config, os);
     read_preview(&mut root, &mut config, os);
     read_log(&mut root, &mut config, os);
@@ -70,7 +83,7 @@ pub(super) fn parse_layers<'a>(
 pub(super) fn extends(text: &str) -> Vec<String> {
     parse_table(text).map_or_else(
         |_| Vec::new(),
-        |mut table| take_extends(&mut table, &mut Vec::new()),
+        |mut table| take_extends(&mut table, |_, _| {}),
     )
 }
 
@@ -80,14 +93,21 @@ struct Reader<'a> {
     table: Table,
     path: String,
     diagnostics: &'a mut Vec<Diagnostic>,
+    origin: &'a Origin<'a>,
 }
 
 impl<'a> Reader<'a> {
-    fn new(table: Table, path: String, diagnostics: &'a mut Vec<Diagnostic>) -> Self {
+    fn new(
+        table: Table,
+        path: String,
+        diagnostics: &'a mut Vec<Diagnostic>,
+        origin: &'a Origin<'a>,
+    ) -> Self {
         Self {
             table,
             path,
             diagnostics,
+            origin,
         }
     }
 
@@ -99,14 +119,27 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn report(&mut self, path: String, kind: DiagnosticKind) {
-        self.diagnostics.push(Diagnostic { path, kind });
+    fn push(&mut self, path: String, origin: &Origin<'_>, kind: DiagnosticKind) {
+        self.diagnostics.push(Diagnostic {
+            file: origin.file.to_path_buf(),
+            path,
+            kind,
+        });
+    }
+
+    fn report(&mut self, key: &str, kind: DiagnosticKind) {
+        let path = self.path_of(key);
+        self.push(path, self.origin.child(key), kind);
+    }
+
+    fn report_table(&mut self, key: Option<&str>, kind: DiagnosticKind) {
+        let origin = key.map_or(self.origin, |key| self.origin.child(key));
+        self.push(self.path.clone(), origin, kind);
     }
 
     fn invalid(&mut self, key: &str, expected: &str) {
-        let path = self.path_of(key);
         self.report(
-            path,
+            key,
             DiagnosticKind::InvalidValue {
                 expected: expected.to_owned(),
             },
@@ -114,9 +147,8 @@ impl<'a> Reader<'a> {
     }
 
     fn missing(&mut self, item: &str) {
-        let path = self.path.clone();
-        self.report(
-            path,
+        self.report_table(
+            None,
             DiagnosticKind::MissingItem {
                 item: item.to_owned(),
             },
@@ -126,7 +158,12 @@ impl<'a> Reader<'a> {
     fn table(&mut self, key: &str) -> Option<Reader<'_>> {
         if let Value::Table(table) = self.table.remove(key)? {
             let path = self.path_of(key);
-            Some(Reader::new(table, path, self.diagnostics))
+            Some(Reader::new(
+                table,
+                path,
+                self.diagnostics,
+                self.origin.child(key),
+            ))
         } else {
             self.invalid(key, "a table");
             None
@@ -149,8 +186,7 @@ impl<'a> Reader<'a> {
         match read {
             Ok(value) => Some(value),
             Err(kind) => {
-                let path = self.path_of(key);
-                self.report(path, kind);
+                self.report(key, kind);
                 None
             }
         }
@@ -229,10 +265,42 @@ impl<'a> Reader<'a> {
     }
 
     fn finish(mut self) {
-        let unknown: Vec<String> = self.table.keys().map(|key| self.path_of(key)).collect();
-        for path in unknown {
-            self.report(path, DiagnosticKind::UnknownItem);
+        let unknown: Vec<String> = self.table.keys().cloned().collect();
+        for key in unknown {
+            self.report(&key, DiagnosticKind::UnknownItem);
         }
+    }
+}
+
+#[derive(Debug)]
+struct Origin<'a> {
+    file: &'a Path,
+    children: HashMap<String, Origin<'a>>,
+}
+
+impl<'a> Origin<'a> {
+    fn new(file: &'a Path) -> Self {
+        Self {
+            file,
+            children: HashMap::new(),
+        }
+    }
+
+    fn of(value: &Value, file: &'a Path) -> Self {
+        let children = match value {
+            Value::Table(table) => table
+                .iter()
+                .map(|(key, value)| (key.clone(), Self::of(value, file)))
+                .collect(),
+            _ => HashMap::new(),
+        };
+        Self { file, children }
+    }
+
+    // What is inside a value that one file writes whole, such as an array,
+    // comes from that file.
+    fn child(&self, key: &str) -> &Self {
+        self.children.get(key).unwrap_or(self)
     }
 }
 
@@ -329,8 +397,10 @@ fn read_extensions<T>(
     for (text, value) in reader.entries() {
         let extension = text.to_ascii_lowercase();
         if extension.is_empty() || extension.contains('.') {
-            let path = reader.path.clone();
-            reader.report(path, DiagnosticKind::InvalidKey { key: text });
+            reader.report_table(
+                Some(&text),
+                DiagnosticKind::InvalidKey { key: text.clone() },
+            );
             continue;
         }
         spellings
@@ -343,9 +413,8 @@ fn read_extensions<T>(
         let same = &spellings[&extension];
         if same.len() > 1 {
             if same[0] == text {
-                let path = reader.path.clone();
-                reader.report(
-                    path,
+                reader.report_table(
+                    Some(&text),
                     DiagnosticKind::DuplicateKey {
                         key: extension,
                         spellings: same.clone(),
@@ -371,15 +440,18 @@ fn read_bookmarks(root: &mut Reader<'_>, config: &mut Config, dir: &Path) {
         root.invalid("bookmarks", "an array of tables");
         return;
     };
+    let origin = root.origin.child("bookmarks");
     let mut users: BTreeMap<char, Vec<String>> = BTreeMap::new();
     for (index, item) in items.into_iter().enumerate() {
-        let item_key = format!("bookmarks[{index}]");
+        let item_path = root.path_of(&format!("bookmarks[{index}]"));
         let Value::Table(table) = item else {
-            root.invalid(&item_key, "a table");
+            let kind = DiagnosticKind::InvalidValue {
+                expected: "a table".to_owned(),
+            };
+            root.push(item_path, origin, kind);
             continue;
         };
-        let item_path = root.path_of(&item_key);
-        let mut reader = Reader::new(table, item_path.clone(), root.diagnostics);
+        let mut reader = Reader::new(table, item_path.clone(), root.diagnostics, origin);
         let name = reader.required_string("name");
         let path = reader.required_string("path");
         let key = reader.parsed("key", "a digit or a letter", bookmark_key);
@@ -403,9 +475,8 @@ fn read_bookmarks(root: &mut Reader<'_>, config: &mut Config, dir: &Path) {
                     bookmark.key = None;
                 }
             }
-            let path = root.path_of("bookmarks");
             root.report(
-                path,
+                "bookmarks",
                 DiagnosticKind::DuplicateBookmarkKey { key, bookmarks },
             );
         }
@@ -432,7 +503,8 @@ fn read_commands(root: &mut Reader<'_>, config: &mut Config, os: Os) {
             Value::String(text) => commands.command_line(&name, &text, os),
             Value::Table(table) => {
                 let path = commands.path_of(&name);
-                let mut reader = Reader::new(table, path, commands.diagnostics);
+                let origin = commands.origin.child(&name);
+                let mut reader = Reader::new(table, path, commands.diagnostics, origin);
                 let line = if reader.take_unset("command_line") {
                     None
                 } else {
@@ -503,8 +575,10 @@ fn read_key_table(reader: &mut Reader<'_>, context: Context, config: &mut Config
     let mut entries = Vec::new();
     for (text, value) in reader.entries() {
         let Ok(key) = text.parse::<Key>() else {
-            let path = reader.path.clone();
-            reader.report(path, DiagnosticKind::InvalidKey { key: text });
+            reader.report_table(
+                Some(&text),
+                DiagnosticKind::InvalidKey { key: text.clone() },
+            );
             continue;
         };
         spellings.entry(key).or_default().push(text.clone());
@@ -514,9 +588,8 @@ fn read_key_table(reader: &mut Reader<'_>, context: Context, config: &mut Config
         let same = &spellings[&key];
         if same.len() > 1 {
             if same[0] == text {
-                let path = reader.path.clone();
-                reader.report(
-                    path,
+                reader.report_table(
+                    Some(&text),
                     DiagnosticKind::DuplicateKey {
                         key: key.to_string(),
                         spellings: same.clone(),
@@ -532,13 +605,12 @@ fn read_key_table(reader: &mut Reader<'_>, context: Context, config: &mut Config
         if name.is_empty() {
             continue;
         }
-        let path = reader.path_of(&text);
         let command = match Command::from_name(&name) {
             Some(Command::External(external)) if !config.commands.contains_key(&external) => None,
             other => other,
         };
         let Some(command) = command else {
-            reader.report(path, DiagnosticKind::UnknownCommand { command: name });
+            reader.report(&text, DiagnosticKind::UnknownCommand { command: name });
             continue;
         };
         if command == Command::Nop {
@@ -546,7 +618,7 @@ fn read_key_table(reader: &mut Reader<'_>, context: Context, config: &mut Config
         } else if command.available_in(context) {
             config.keys.bind(context, key, Some(command));
         } else {
-            reader.report(path, DiagnosticKind::Unavailable { command: name });
+            reader.report(&text, DiagnosticKind::Unavailable { command: name });
         }
     }
 }
@@ -554,7 +626,7 @@ fn read_key_table(reader: &mut Reader<'_>, context: Context, config: &mut Config
 // Key tables and tables keyed by extension merge by normalized key, so that an
 // overlay's `"a"` replaces a `"A"` below it rather than both being reported as
 // the same key twice.
-fn merge(base: &mut Table, overlay: Table) {
+fn merge<'a>(base: &mut Table, overlay: Table, origin: &mut Origin<'a>, file: &'a Path) {
     for path in EXTENSION_TABLES {
         if let Some((above, below)) = tables_at(&overlay, base, path) {
             below.retain(|spelling, _| {
@@ -578,7 +650,7 @@ fn merge(base: &mut Table, overlay: Table) {
             });
         }
     }
-    merge_tables(base, overlay);
+    merge_tables(base, overlay, origin, file);
 }
 
 fn tables_at<'a, 'b>(
@@ -595,11 +667,23 @@ fn tables_at<'a, 'b>(
     Some((above, below))
 }
 
-fn merge_tables(base: &mut Table, overlay: Table) {
+fn merge_tables<'a>(base: &mut Table, overlay: Table, origin: &mut Origin<'a>, file: &'a Path) {
+    // The last file that writes in a table takes precedence, so a warning
+    // about the table names it.
+    origin.file = file;
     for (key, value) in overlay {
         match (base.get_mut(&key), value) {
-            (Some(Value::Table(below)), Value::Table(above)) => merge_tables(below, above),
+            (Some(Value::Table(below)), Value::Table(above)) => {
+                let origin = origin
+                    .children
+                    .entry(key)
+                    .or_insert_with(|| Origin::new(file));
+                merge_tables(below, above, origin, file);
+            }
             (_, value) => {
+                origin
+                    .children
+                    .insert(key.clone(), Origin::of(&value, file));
                 base.insert(key, value);
             }
         }
@@ -615,15 +699,7 @@ fn parse_table(text: &str) -> Result<Table, SyntaxError> {
 
 // Taken out of every file before the files merge: each file names its own
 // bases, so the key never carries over to the file that extends it.
-fn take_extends(table: &mut Table, diagnostics: &mut Vec<Diagnostic>) -> Vec<String> {
-    let mut invalid = |path: String, expected: &str| {
-        diagnostics.push(Diagnostic {
-            path,
-            kind: DiagnosticKind::InvalidValue {
-                expected: expected.to_owned(),
-            },
-        });
-    };
+fn take_extends(table: &mut Table, mut invalid: impl FnMut(String, &str)) -> Vec<String> {
     match table.remove("extends") {
         None => Vec::new(),
         // Left unwritten, as an empty string is for other string items. Read
@@ -665,6 +741,7 @@ mod tests {
     use crate::external::{CommandLineError, Expansion};
 
     const FILE: &str = "/c/config.toml";
+    const BASE: &str = "/c/base.toml";
     const EXAMPLE: &str = r##"
 [filelist]
 new_dir_goes_to_dir = true
@@ -1257,6 +1334,7 @@ jpeg = "#eeeeee"
             BTreeMap::from([("jpeg".to_owned(), Color::new(0xee, 0xee, 0xee))])
         );
         let diagnostic = |path: &str, kind| Diagnostic {
+            file: PathBuf::from(FILE),
             path: path.to_owned(),
             kind,
         };
@@ -1318,6 +1396,7 @@ jpg = "b"
             }
         );
         let diagnostic = |path: &str, kind| Diagnostic {
+            file: PathBuf::from(FILE),
             path: path.to_owned(),
             kind,
         };
@@ -1401,7 +1480,9 @@ jpg = "b"
         );
         assert_eq!(
             diagnostics[6].to_string(),
-            "Config: invalid value for bookmarks[6].path (expected a non-empty string)"
+            format!(
+                "Config: {FILE}: invalid value for bookmarks[6].path (expected a non-empty string)"
+            )
         );
     }
 
@@ -1442,7 +1523,9 @@ bookmarks = [
         );
         assert_eq!(
             diagnostics[0].to_string(),
-            "Config: invalid value for bookmarks[3].key (expected a digit or a letter)"
+            format!(
+                "Config: {FILE}: invalid value for bookmarks[3].key (expected a digit or a letter)"
+            )
         );
     }
 
@@ -1481,6 +1564,7 @@ bookmarks = [
             diagnostics[1..],
             [
                 Diagnostic {
+                    file: PathBuf::from(FILE),
                     path: "bookmarks".to_owned(),
                     kind: DiagnosticKind::DuplicateBookmarkKey {
                         key: '1',
@@ -1488,6 +1572,7 @@ bookmarks = [
                     },
                 },
                 Diagnostic {
+                    file: PathBuf::from(FILE),
                     path: "bookmarks".to_owned(),
                     kind: DiagnosticKind::DuplicateBookmarkKey {
                         key: 'd',
@@ -1582,7 +1667,7 @@ command_line = "wt"
         );
         assert_eq!(
             diagnostics[0].to_string(),
-            "Config: missing path in bookmarks[0]"
+            format!("Config: {FILE}: missing path in bookmarks[0]")
         );
     }
 
@@ -1595,6 +1680,8 @@ command_line = "wt"
         merge(
             &mut base,
             table("[keys.filelist]\n\"A\" = \"move\"\n[keys.preview.text]\n\"J\" = \"move\"\n"),
+            &mut Origin::new(Path::new(FILE)),
+            Path::new(FILE),
         );
 
         assert_eq!(
@@ -1616,6 +1703,8 @@ command_line = "wt"
             table(
                 "[[bookmarks]]\nname = \"b\"\npath = \"/b\"\n[filelist]\nsize_format = \"human\"\n[font]\nlog = 1\n",
             ),
+            &mut Origin::new(Path::new(FILE)),
+            Path::new(FILE),
         );
 
         assert_eq!(
@@ -1799,7 +1888,9 @@ command_line = ""
         let (_, diagnostics) = parse("extends = 1\n", Os::Linux).unwrap();
         assert_eq!(
             diagnostics[0].to_string(),
-            "Config: invalid value for extends (expected a string or an array of strings)"
+            format!(
+                "Config: {FILE}: invalid value for extends (expected a string or an array of strings)"
+            )
         );
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(extends("extends = 1\n"), Vec::<String>::new());
@@ -1808,7 +1899,7 @@ command_line = ""
         let (_, diagnostics) = parse(text, Os::Linux).unwrap();
         assert_eq!(
             diagnostics[0].to_string(),
-            "Config: invalid value for extends[1] (expected a non-empty string)"
+            format!("Config: {FILE}: invalid value for extends[1] (expected a non-empty string)")
         );
         assert_eq!(paths(&diagnostics), ["extends[1]", "extends[2]"]);
         assert_eq!(extends(text), ["a.toml"]);
@@ -1819,6 +1910,57 @@ command_line = ""
         let (_, diagnostics) = parse("extends = \"\"\n", Os::Linux).unwrap();
         assert_eq!(diagnostics, []);
         assert_eq!(extends("extends = \"\"\n"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_warning_names_the_file_that_wrote_the_item() {
+        let diagnostics = over_base("[colors]\ntheme = 1\n", "[colors]\nbogus = 1\n");
+
+        assert_eq!(
+            files(&diagnostics),
+            [
+                (Path::new(BASE), "colors.theme"),
+                (Path::new(FILE), "colors.bogus"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_warning_about_an_item_written_again_names_the_last_file() {
+        let diagnostics = over_base("[log]\nmax_lines = 0\n", "[log]\nmax_lines = -1\n");
+
+        assert_eq!(files(&diagnostics), [(Path::new(FILE), "log.max_lines")]);
+    }
+
+    #[test]
+    fn a_warning_about_a_key_names_the_file_of_that_key() {
+        let diagnostics = over_base(
+            "[keys.filelist]\n\"Bad+\" = \"copy\"\n",
+            "[keys.filelist]\n\"A\" = \"copy\"\n",
+        );
+
+        assert_eq!(files(&diagnostics), [(Path::new(BASE), "keys.filelist")]);
+    }
+
+    #[test]
+    fn a_warning_inside_an_array_names_the_file_of_the_array() {
+        let diagnostics = over_base("[[bookmarks]]\nname = \"a\"\n", "[log]\nmax_lines = 5\n");
+
+        assert_eq!(files(&diagnostics), [(Path::new(BASE), "bookmarks[0]")]);
+    }
+
+    #[test]
+    fn a_warning_about_a_table_that_two_files_write_in_names_the_last_one() {
+        let diagnostics = over_base("[commands.t]\nx = \"a\"\n", "[commands.t]\ny = \"b\"\n");
+
+        assert_eq!(files(&diagnostics)[0], (Path::new(FILE), "commands.t"));
+    }
+
+    #[test]
+    fn a_warning_about_extends_names_the_file_that_has_it() {
+        let diagnostics = over_base("extends = 1\n", "");
+
+        assert_eq!(files(&diagnostics), [(Path::new(BASE), "extends")]);
     }
 
     fn paths(diagnostics: &[Diagnostic]) -> Vec<&str> {
@@ -1840,6 +1982,18 @@ command_line = ""
             dir: Path::new(FILE).parent().unwrap().to_path_buf(),
             key: None,
         }
+    }
+
+    fn files(diagnostics: &[Diagnostic]) -> Vec<(&Path, &str)> {
+        diagnostics
+            .iter()
+            .map(|d| (d.file.as_path(), d.path.as_str()))
+            .collect()
+    }
+
+    fn over_base(base: &str, text: &str) -> Vec<Diagnostic> {
+        let files = [(Path::new(BASE), base), (Path::new(FILE), text)];
+        parse_layers(files, Os::Linux).unwrap().1
     }
 
     fn in_one_file<'a>(texts: &[&'a str]) -> Vec<(&'a Path, &'a str)> {

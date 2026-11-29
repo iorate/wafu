@@ -305,6 +305,9 @@ pub struct Color {
 /// error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
+    /// The file the item is written in: for a table that more than one file
+    /// writes in, the last of them.
+    pub file: PathBuf,
     /// The item, such as `colors.theme`.
     pub path: String,
     pub kind: DiagnosticKind,
@@ -507,22 +510,23 @@ impl Color {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Config: {}: ", self.file.display())?;
         let path = &self.path;
         match &self.kind {
-            DiagnosticKind::UnknownItem => write!(f, "Config: unknown item {path}"),
+            DiagnosticKind::UnknownItem => write!(f, "unknown item {path}"),
             DiagnosticKind::InvalidValue { expected } => {
-                write!(f, "Config: invalid value for {path} (expected {expected})")
+                write!(f, "invalid value for {path} (expected {expected})")
             }
             DiagnosticKind::MissingItem { item } => {
-                write!(f, "Config: missing {item} in {path}")
+                write!(f, "missing {item} in {path}")
             }
             DiagnosticKind::InvalidKey { key } => {
-                write!(f, "Config: invalid key \"{key}\" in {path}")
+                write!(f, "invalid key \"{key}\" in {path}")
             }
             DiagnosticKind::DuplicateKey { key, spellings } => {
                 write!(
                     f,
-                    "Config: key {key} is written more than once in {path} ({}); all ignored",
+                    "key {key} is written more than once in {path} ({}); all ignored",
                     spellings
                         .iter()
                         .map(|spelling| format!("\"{spelling}\""))
@@ -533,19 +537,19 @@ impl fmt::Display for Diagnostic {
             DiagnosticKind::DuplicateBookmarkKey { key, bookmarks } => {
                 write!(
                     f,
-                    "Config: key {} is used by more than one bookmark ({}); all ignored",
+                    "key {} is used by more than one bookmark ({}); all ignored",
                     key.to_ascii_uppercase(),
                     bookmarks.join(", ")
                 )
             }
             DiagnosticKind::UnknownCommand { command } => {
-                write!(f, "Config: unknown command \"{command}\" in {path}")
+                write!(f, "unknown command \"{command}\" in {path}")
             }
             DiagnosticKind::Unavailable { command } => {
-                write!(f, "Config: {command} is not available in {path}")
+                write!(f, "{command} is not available in {path}")
             }
             DiagnosticKind::InvalidCommandLine(error) => {
-                write!(f, "Config: invalid command line for {path}: {error}")
+                write!(f, "invalid command line for {path}: {error}")
             }
         }
     }
@@ -751,6 +755,7 @@ mod tests {
     fn diagnostics_quote_what_was_typed() {
         let line = |kind| {
             Diagnostic {
+                file: PathBuf::from("/c/config.toml"),
                 path: "keys.filelist".to_owned(),
                 kind,
             }
@@ -761,27 +766,27 @@ mod tests {
             line(DiagnosticKind::InvalidKey {
                 key: "Ctrl+\\".to_owned()
             }),
-            r#"Config: invalid key "Ctrl+\" in keys.filelist"#
+            r#"Config: /c/config.toml: invalid key "Ctrl+\" in keys.filelist"#
         );
         assert_eq!(
             line(DiagnosticKind::DuplicateKey {
                 key: "A".to_owned(),
                 spellings: vec!["A".to_owned(), "a".to_owned()],
             }),
-            r#"Config: key A is written more than once in keys.filelist ("A", "a"); all ignored"#
+            r#"Config: /c/config.toml: key A is written more than once in keys.filelist ("A", "a"); all ignored"#
         );
         assert_eq!(
             line(DiagnosticKind::DuplicateBookmarkKey {
                 key: 'd',
                 bookmarks: vec!["bookmarks[0]".to_owned(), "bookmarks[3]".to_owned()],
             }),
-            "Config: key D is used by more than one bookmark (bookmarks[0], bookmarks[3]); all ignored"
+            "Config: /c/config.toml: key D is used by more than one bookmark (bookmarks[0], bookmarks[3]); all ignored"
         );
         assert_eq!(
             line(DiagnosticKind::UnknownCommand {
                 command: "bogus".to_owned()
             }),
-            r#"Config: unknown command "bogus" in keys.filelist"#
+            r#"Config: /c/config.toml: unknown command "bogus" in keys.filelist"#
         );
     }
 

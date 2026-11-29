@@ -68,7 +68,7 @@ impl Watcher {
             report(IoEvent::WatchFailed {
                 side,
                 path: path.to_path_buf(),
-                error: IoError::new(error.to_string()),
+                error: watch_error(&error),
             });
         };
         if let Some(error) = failure {
@@ -195,7 +195,7 @@ pub(crate) fn watch_config(path: &Path, home: &Path, on_event: &OnEvent) -> Conf
     let on_failure = move |path: &Path, error: notify::Error| {
         report(IoEvent::ConfigWatchFailed {
             path: path.to_path_buf(),
-            error: IoError::new(error.to_string()),
+            error: watch_error(&error),
         });
     };
     let (files, mut last_modified) = read_config(path, home);
@@ -326,6 +326,16 @@ fn watch_files(
         });
     }
     files
+}
+
+// Around an OS error, notify's text adds only the paths it is about, which
+// the log line already names.
+fn watch_error(error: &notify::Error) -> IoError {
+    let text = match &error.kind {
+        notify::ErrorKind::Io(os_error) => os_error.to_string(),
+        _ => error.to_string(),
+    };
+    IoError::new(text)
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -555,10 +565,20 @@ fn spawn_debouncer(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::io;
+
     use notify::event::{CreateKind, DataChange, Flag, MetadataKind, RemoveKind, RenameMode};
     use tempfile::TempDir;
 
     use super::*;
+
+    #[test]
+    fn watch_error_keeps_only_the_os_error() {
+        let os_error = || io::Error::from_raw_os_error(28);
+        let error = notify::Error::io(os_error()).add_path(PathBuf::from("a"));
+
+        assert_eq!(watch_error(&error), IoError::new(os_error().to_string()));
+    }
 
     #[test]
     fn resolve_link_leaves_what_is_not_a_link() {

@@ -13,7 +13,8 @@ use crate::operation::{
 };
 use crate::path::normalize;
 use crate::test_support::{
-    APP_NAME, Harness, LEFT, RIGHT, dir, executable, file, passwords, path, shown, shown_place,
+    APP_NAME, CONFIG_PATH, Harness, LEFT, RIGHT, dir, executable, file, passwords, path, shown,
+    shown_place,
 };
 
 const TEMP: &str = "/tmp/wafu/x1";
@@ -1023,6 +1024,7 @@ fn edit_on_the_parent_row_of_an_archive_root_opens_the_archive_file() {
             program: "xdg-open".to_owned(),
             args: vec![archive().into_os_string()],
             cwd: PathBuf::from(LEFT),
+            extracted_from: None,
         }]
     );
 }
@@ -1481,10 +1483,11 @@ fn edit_inside_an_archive_extracts_to_a_temporary_directory_and_then_starts_the_
     let effects = harness.take_effects();
     assert!(matches!(
         effects.as_slice(),
-        [Effect::ReadDir { .. }, Effect::Spawn { program, args, cwd, .. }]
+        [Effect::ReadDir { .. }, Effect::Spawn { program, args, cwd, extracted_from, .. }]
             if program == "xdg-open"
                 && *args == vec![path(TEMP, "b.txt").into_os_string()]
                 && cwd == Path::new(LEFT)
+                && *extracted_from == Some(root())
     ));
     assert!(harness.popup().is_none());
     assert_eq!(harness.log(), Vec::<String>::new());
@@ -1527,7 +1530,7 @@ fn open_alternative_inside_an_archive_extracts_the_cursor_entry_alone_and_then_s
     let effects = harness.take_effects();
     assert!(matches!(
         effects.as_slice(),
-        [Effect::ReadDir { .. }, Effect::Spawn { name, program, args, cwd }]
+        [Effect::ReadDir { .. }, Effect::Spawn { name, program, args, cwd, .. }]
             if *name == SpawnName::Command(Command::OpenAlternative)
                 && program == "view"
                 && *args == vec![path(TEMP, "b.txt").into_os_string()]
@@ -1551,6 +1554,7 @@ fn open_alternative_inside_an_archive_with_a_line_without_paths_starts_at_once()
             program: "term".to_owned(),
             args: vec![OsString::from("-n")],
             cwd: PathBuf::from(LEFT),
+            extracted_from: None,
         }]
     );
 }
@@ -1586,7 +1590,7 @@ fn open_alternative_on_a_link_inside_an_archive_does_what_open_does() {
     assert_eq!(
         harness.log(),
         [
-            "Reloaded config".to_owned(),
+            format!("Reloaded {CONFIG_PATH}"),
             "Cannot open a.zip:/link.txt: a link inside an archive leads nowhere until extracted"
                 .to_owned(),
         ]
@@ -1718,6 +1722,27 @@ fn run_inside_an_archive_extracts_the_cursor_entry_alone_and_then_opens_the_dial
 }
 
 #[test]
+fn a_line_run_from_the_dialog_after_an_extraction_names_where_the_entry_was() {
+    let mut harness = outside();
+    harness.enter_archive(Side::Left, vec![file("b.txt"), executable("tool")]);
+    harness.press("Down");
+    harness.press("X");
+    harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
+    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.take_effects();
+
+    harness.edit("other -n");
+    harness.press("Enter");
+
+    let effects = harness.take_effects();
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Spawn { program, extracted_from, .. }]
+            if program == "other" && *extracted_from == Some(root())
+    ));
+}
+
+#[test]
 fn run_on_a_link_inside_an_archive_is_refused() {
     let mut harness = outside();
     harness.enter_archive(Side::Left, vec![link("link")]);
@@ -1750,6 +1775,7 @@ fn run_command_line_inside_an_archive_without_paths_starts_at_once_in_the_direct
             program: "tool".to_owned(),
             args: vec![OsString::from(shown_place(LEFT))],
             cwd: PathBuf::from(LEFT),
+            extracted_from: None,
         }]
     );
 }
@@ -1778,6 +1804,7 @@ fn run_command_line_inside_an_archive_with_paths_extracts_them_and_then_starts()
             program: "tool".to_owned(),
             args: vec![path(TEMP, "b.txt").into_os_string()],
             cwd: PathBuf::from(LEFT),
+            extracted_from: Some(root()),
         })
     );
 }
@@ -1868,6 +1895,7 @@ fn an_external_command_on_the_parent_row_of_an_archive_root_passes_the_archive_f
             program: "show".into(),
             args: vec![archive().into_os_string()],
             cwd: PathBuf::from(LEFT),
+            extracted_from: None,
         }]
     );
     assert!(harness.popup().is_none());
@@ -1983,7 +2011,7 @@ fn an_external_command_on_a_link_inside_an_archive_is_refused() {
     assert_eq!(
         harness.log(),
         [
-            "Reloaded config".to_owned(),
+            format!("Reloaded {CONFIG_PATH}"),
             "Cannot run $view: link.txt in a.zip:/ is a link inside an archive, \
              which leads nowhere until extracted"
                 .to_owned(),
@@ -2011,7 +2039,7 @@ fn an_external_command_with_a_link_among_the_marks_inside_an_archive_is_refused_
     assert_eq!(
         harness.log(),
         [
-            "Reloaded config".to_owned(),
+            format!("Reloaded {CONFIG_PATH}"),
             "Cannot run $view: link.txt in a.zip:/ is a link inside an archive, \
              which leads nowhere until extracted"
                 .to_owned(),
