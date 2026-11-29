@@ -63,9 +63,18 @@ fn shell_delete(path: &Path, owner_window: Option<isize>) -> windows::core::Resu
 // An unavailable trash is an error, never a fall back to permanent deletion.
 #[cfg(not(windows))]
 pub(crate) fn trash(path: &Path, _owner_window: Option<isize>) -> io::Result<()> {
-    trash_context()
-        .delete(path)
-        .map_err(|error| io::Error::other(error.to_string()))
+    trash_context().delete(path).map_err(trash_error)
+}
+
+// The text of the crate's error is its debug form, around the OS error when
+// there is one.
+#[cfg(not(windows))]
+fn trash_error(error: trash::Error) -> io::Error {
+    #[cfg(not(target_os = "macos"))]
+    if let trash::Error::FileSystem { source, .. } = error {
+        return source;
+    }
+    io::Error::other(error)
 }
 
 // The default on macOS drives the Finder through AppleScript, which asks for
@@ -83,4 +92,21 @@ fn trash_context() -> trash::TrashContext {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn trash_context() -> trash::TrashContext {
     trash::TrashContext::default()
+}
+
+// The error that carries an OS error exists only on these systems.
+#[cfg(all(test, not(any(windows, target_os = "macos"))))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trash_error_keeps_only_the_os_error() {
+        let os_error = || io::Error::from_raw_os_error(13);
+        let error = trash::Error::FileSystem {
+            path: "a".into(),
+            source: os_error(),
+        };
+
+        assert_eq!(trash_error(error).to_string(), os_error().to_string());
+    }
 }

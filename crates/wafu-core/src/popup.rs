@@ -206,7 +206,11 @@ pub enum InputKind {
         dir: PathBuf,
     },
     /// A command line to start in the active pane's directory, from `run`.
-    Run,
+    /// `extracted_from` is the place inside an archive whose entry was
+    /// extracted to the temporary path the line was filled in with.
+    Run {
+        extracted_from: Option<Location>,
+    },
     /// A command line to start in the active pane's directory, from `run_command_line`.
     RunCommandLine,
     /// The "Rename" choice of a conflict; Esc goes back to the conflict popup.
@@ -605,7 +609,7 @@ impl InputKind {
             Self::NewDir { .. } => "New directory",
             Self::NewFile { .. } => "New file",
             Self::NewText { .. } => "New text",
-            Self::Run | Self::RunCommandLine => "Run",
+            Self::Run { .. } | Self::RunCommandLine => "Run",
             Self::ArchivePassword { .. } => "Password",
             Self::Compress { here: false, .. } => "Compress",
             Self::Compress { here: true, .. } => "Compress (here)",

@@ -88,16 +88,24 @@ pub enum AppError {
         program: String,
         source: EmptyPlaceholder,
     },
-    #[error("Cannot start {program}: {source}")]
-    SpawnFailed { program: String, source: IoError },
+    #[error("Cannot start {name}: {line}: {source}")]
+    SpawnFailed {
+        name: SpawnName,
+        line: String,
+        source: IoError,
+    },
     #[error("Cannot read the login shell's environment: {source}")]
     ShellEnvFailed { source: IoError },
     #[error("Cannot start a new window{}: {source}", if *as_admin { " as administrator" } else { "" })]
     NewWindowFailed { as_admin: bool, source: IoError },
-    #[error("{} exited with status {code}", Ended(name))]
-    ExitedWithStatus { name: SpawnName, code: i32 },
-    #[error("{} was terminated by a signal", Ended(name))]
-    TerminatedBySignal { name: SpawnName },
+    #[error("{} exited with status {code}: {line}", Ended(name))]
+    ExitedWithStatus {
+        name: SpawnName,
+        code: i32,
+        line: String,
+    },
+    #[error("{} was terminated by a signal: {line}", Ended(name))]
+    TerminatedBySignal { name: SpawnName, line: String },
     #[error("Cannot run {command}: the other pane has no location")]
     NoOtherLocation { command: Command },
     #[error("Cannot rename {old} \u{2192} {new} in {}: {source}", dir.display())]

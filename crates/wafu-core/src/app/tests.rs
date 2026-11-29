@@ -3825,7 +3825,10 @@ fn reloading_the_configuration_changes_keys_and_style() {
 
     assert_eq!(
         harness.log(),
-        ["Config: unknown item colors.bogus", "Reloaded config",]
+        [
+            format!("Config: {CONFIG_PATH}: unknown item colors.bogus"),
+            format!("Reloaded {CONFIG_PATH}"),
+        ]
     );
     let style = harness.view().style;
     assert_eq!(style.theme, Theme::Dark);
@@ -3915,7 +3918,7 @@ fn reloading_a_lower_max_lines_drops_the_oldest_log_lines() {
 
     harness.config("[log]\nmax_lines = 1\n");
 
-    assert_eq!(harness.log(), ["Reloaded config"]);
+    assert_eq!(harness.log(), [format!("Reloaded {CONFIG_PATH}")]);
 }
 
 #[test]
@@ -3954,7 +3957,7 @@ fn a_syntax_error_on_reload_keeps_the_previous_configuration() {
 
     let log = harness.log();
     assert_eq!(log.len(), 2);
-    assert_eq!(log[0], "Reloaded config");
+    assert_eq!(log[0], format!("Reloaded {CONFIG_PATH}"));
     assert!(log[1].starts_with(&format!("Config: {CONFIG_PATH}:1: ")));
     assert_eq!(harness.view().style.theme, Theme::Light);
 
@@ -3981,7 +3984,7 @@ fn a_reload_merges_the_configuration_file_over_its_bases() {
         ),
     ]);
 
-    assert_eq!(harness.log(), ["Reloaded config"]);
+    assert_eq!(harness.log(), [format!("Reloaded {CONFIG_PATH}")]);
     let style = harness.view().style;
     assert_eq!(style.theme, Theme::Dark);
     assert_eq!(style.fonts.filelist.size, 16);
@@ -4273,6 +4276,7 @@ fn external_commands_expand_placeholders_and_report_their_start() {
                 OsString::from(shown_place("/tmp")),
             ],
             cwd: home.clone(),
+            extracted_from: None,
         }]
     );
 
@@ -4281,6 +4285,7 @@ fn external_commands_expand_placeholders_and_report_their_start() {
             name: SpawnName::Command(Command::External("term".to_owned())),
             program: "wt".to_owned(),
             args: vec![OsString::from("-d"), OsString::from("a b")],
+            extracted_from: None,
         },
         error: None,
     }));
@@ -4289,6 +4294,7 @@ fn external_commands_expand_placeholders_and_report_their_start() {
             name: SpawnName::Command(Command::External("term".to_owned())),
             program: "wt".to_owned(),
             args: vec![OsString::from("-d"), OsString::from("a b")],
+            extracted_from: Some(Location::archive_root(PathBuf::from("/d/a.zip"), None)),
         },
         error: Some(IoError::new("not found")),
     }));
@@ -4296,7 +4302,7 @@ fn external_commands_expand_placeholders_and_report_their_start() {
         harness.log()[1..],
         [
             r#"Started $term: wt -d "a b""#,
-            "Cannot start wt: not found"
+            r#"Cannot start $term: wt -d "a b" (extracted from a.zip:/): not found"#
         ]
     );
 }
@@ -4417,35 +4423,32 @@ fn an_exit_other_than_success_is_logged() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.take_effects();
 
-    harness.send(Msg::Io(IoEvent::Exited {
-        name: SpawnName::Command(Command::External("term".to_owned())),
-        code: Some(0),
-    }));
+    let exited = |name, extracted_from, code| {
+        Msg::Io(IoEvent::Exited {
+            name,
+            program: "code".to_owned(),
+            args: vec![OsString::from("a.txt")],
+            extracted_from,
+            code,
+        })
+    };
+    let term = || SpawnName::Command(Command::External("term".to_owned()));
+    let place = || Some(Location::archive_root(PathBuf::from("/d/a.zip"), None));
+
+    harness.send(exited(term(), None, Some(0)));
     assert_eq!(harness.log(), Vec::<String>::new());
 
-    harness.send(Msg::Io(IoEvent::Exited {
-        name: SpawnName::Command(Command::External("term".to_owned())),
-        code: Some(1),
-    }));
-    harness.send(Msg::Io(IoEvent::Exited {
-        name: SpawnName::Command(Command::External("term".to_owned())),
-        code: None,
-    }));
-    harness.send(Msg::Io(IoEvent::Exited {
-        name: SpawnName::Editor,
-        code: Some(2),
-    }));
-    harness.send(Msg::Io(IoEvent::Exited {
-        name: SpawnName::Editor,
-        code: None,
-    }));
+    harness.send(exited(term(), None, Some(1)));
+    harness.send(exited(term(), None, None));
+    harness.send(exited(SpawnName::Editor, place(), Some(2)));
+    harness.send(exited(SpawnName::Editor, place(), None));
     assert_eq!(
         harness.log(),
         [
-            "Command $term exited with status 1",
-            "Command $term was terminated by a signal",
-            "Editor exited with status 2",
-            "Editor was terminated by a signal"
+            "Command $term exited with status 1: code a.txt",
+            "Command $term was terminated by a signal: code a.txt",
+            "Editor exited with status 2: code a.txt (extracted from a.zip:/)",
+            "Editor was terminated by a signal: code a.txt (extracted from a.zip:/)"
         ]
     );
 }
@@ -4468,6 +4471,7 @@ fn external_commands_run_from_the_palette() {
             program: "wt".to_owned(),
             args: vec![OsString::from(shown("/home", "user"))],
             cwd: PathBuf::from(HOME),
+            extracted_from: None,
         }]
     );
 }
@@ -4490,6 +4494,7 @@ fn edit_config_opens_the_configuration_in_the_editor() {
             program: "code".to_owned(),
             args: vec![OsString::from("-w"), OsString::from(CONFIG_PATH)],
             cwd: PathBuf::from(HOME),
+            extracted_from: None,
         }]
     );
 }

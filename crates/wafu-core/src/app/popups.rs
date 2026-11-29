@@ -59,7 +59,7 @@ impl App {
             | InputKind::NewDir { .. }
             | InputKind::NewFile { .. }
             | InputKind::NewText { .. }
-            | InputKind::Run
+            | InputKind::Run { .. }
             | InputKind::RunCommandLine
             | InputKind::ConflictRename { .. }
             | InputKind::ArchivePassword { .. }
@@ -558,12 +558,12 @@ impl App {
                 self.confirm_name(popup.kind, &text, effects);
                 return;
             }
-            InputKind::Run => {
-                self.run_line(Command::Run, &text, effects);
+            InputKind::Run { extracted_from } => {
+                self.run_line(Command::Run, &text, extracted_from, effects);
                 return;
             }
             InputKind::RunCommandLine => {
-                self.run_line(Command::RunCommandLine, &text, effects);
+                self.run_line(Command::RunCommandLine, &text, None, effects);
                 return;
             }
             InputKind::ArchivePassword {

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 use crate::app::Os;
+use crate::location::Location;
 use crate::placeholder::{Piece, PlaceholderError, pieces};
 
 /// A command line: the program and its arguments, split before the
@@ -295,6 +296,21 @@ pub fn format_line(program: &str, args: &[OsString], os: Os) -> String {
         .chain(args)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+// The temporary paths an extraction passes say nothing of where the entries
+// are, so the place they came from goes with the line.
+pub(crate) fn format_logged_line(
+    program: &str,
+    args: &[OsString],
+    extracted_from: Option<&Location>,
+    os: Os,
+) -> String {
+    let line = format_line(program, args, os);
+    match extracted_from {
+        Some(place) => format!("{line} (extracted from {place})"),
+        None => line,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -807,6 +823,17 @@ mod tests {
 
             assert_eq!(split(&line, os).unwrap(), expected, "{os:?} {line:?}");
         }
+    }
+
+    #[test]
+    fn format_logged_line_names_the_place_the_paths_were_extracted_from() {
+        let place = Location::archive_root(PathBuf::from("/d/a.zip"), None).child("dir");
+        let args = [OsString::from("/tmp/wafu-abc/b.txt")];
+
+        assert_eq!(
+            format_logged_line("code", &args, Some(&place), Os::Linux),
+            "code /tmp/wafu-abc/b.txt (extracted from a.zip:/dir)"
+        );
     }
 
     #[test]
