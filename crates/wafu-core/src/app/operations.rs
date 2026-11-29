@@ -16,6 +16,7 @@ use crate::operation::{
     OperationLog, OperationSpec, Outcome, Renames, Reply, Sources, TempUse,
 };
 use crate::pane::{HistoryMove, Targets};
+use crate::path::with_slashes;
 use crate::popup::{
     ChoiceKind, ChoicePopup, ConflictPopup, InputKind, InputPopup, ListPopup, PasswordPurpose,
     Popup, RenameMode, RenamePopup,
@@ -964,10 +965,7 @@ impl App {
                 if !full_paths {
                     entry.name.to_string_lossy().into_owned()
                 } else if slashes {
-                    targets
-                        .location
-                        .child_display(&entry.name)
-                        .replace('\\', "/")
+                    with_slashes(&targets.location.child_display(&entry.name))
                 } else {
                     targets.location.child_display(&entry.name)
                 }
