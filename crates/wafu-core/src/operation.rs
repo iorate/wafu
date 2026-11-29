@@ -317,9 +317,9 @@ impl OperationKind {
             Self::Copy => "Copy",
             Self::Move => "Move",
             Self::Delete => "Delete",
-            Self::Trash => "Trash",
-            Self::Extract { .. } | Self::ExtractToTemp => "Extract",
-            Self::Compress => "Compress",
+            Self::Trash => "Move to the trash",
+            Self::Extract { .. } | Self::ExtractToTemp => "Extraction",
+            Self::Compress => "Compression",
             Self::CalculateSize | Self::CalculateSizeOnDisk => "Size calculation",
             Self::Find => "Find",
             Self::Rename => "Rename",
@@ -559,7 +559,7 @@ impl OperationLog {
     fn words(&self) -> (&'static str, &'static str, &'static str) {
         match &self.temp {
             Some(TempUse::Edit) => ("edit", "", "Edit"),
-            Some(TempUse::Open) => ("open", "", "Open"),
+            Some(TempUse::Open) => ("open", "", "Opening"),
             Some(TempUse::Run) => ("run", "", "Run"),
             Some(TempUse::Start(_)) => ("start", "", "Command"),
             None if self.pasted.is_some() => ("paste", "Pasted", "Paste"),
@@ -685,7 +685,7 @@ impl OperationLog {
                     EntryFate::Replaced => format!("{verb} {path}{entry_from} to {to}"),
                     EntryFate::Renamed(name) => format!(
                         "{verb} {path} \u{2192} {}{entry_from} to {to}",
-                        name.to_string_lossy()
+                        renamed(&path.to_string(), name)
                     ),
                 });
             }
@@ -896,6 +896,15 @@ fn pick<'a>(names: &'a [String], flags: &[bool]) -> Vec<&'a String> {
         .zip(flags)
         .filter_map(|(name, &flag)| flag.then_some(name))
         .collect()
+}
+
+// Swaps the name as text, which keeps the separators the path came with:
+// those of a place inside an archive are not the platform's.
+fn renamed(path: &str, name: &OsStr) -> String {
+    let dir = path
+        .rfind(std::path::is_separator)
+        .map_or("", |end| &path[..=end]);
+    format!("{dir}{}", name.to_string_lossy())
 }
 
 #[cfg(test)]
@@ -1175,7 +1184,8 @@ mod tests {
         let mut log = log(OperationKind::Copy, &["docs"]);
         for (name, fate) in [
             ("r1", EntryFate::Replaced),
-            ("n1", EntryFate::Renamed(OsString::from("n1 (2)"))),
+            ("docs/n1", EntryFate::Renamed(OsString::from("n1 (2)"))),
+            ("n2", EntryFate::Renamed(OsString::from("n2 (2)"))),
             ("s1", EntryFate::Skipped),
             ("s2", EntryFate::Unwritable(IoError::new("bad name"))),
             ("r2", EntryFate::Replaced),
@@ -1191,7 +1201,8 @@ mod tests {
                 "Skipped s2 from /s to /d: bad name",
                 "Replaced r1 from /s to /d",
                 "Replaced r2 from /s to /d",
-                "Renamed n1 \u{2192} n1 (2) from /s to /d",
+                "Renamed docs/n1 \u{2192} docs/n1 (2) from /s to /d",
+                "Renamed n2 \u{2192} n2 (2) from /s to /d",
                 "Copied docs from /s to /d",
             ]
         );

@@ -2111,12 +2111,12 @@ fn a_temporary_extraction_that_ends_without_starting_is_logged_as_the_command() 
     for (key, cancelled, failed) in [
         (
             "Ctrl+Enter",
-            "Open cancelled",
+            "Opening cancelled",
             "Cannot open a.zip:/b.txt: broken",
         ),
         (
             "Shift+Enter",
-            "Open cancelled",
+            "Opening cancelled",
             "Cannot open a.zip:/b.txt: broken",
         ),
         ("X", "Run cancelled", "Cannot run a.zip:/b.txt: broken"),
