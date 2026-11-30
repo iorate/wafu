@@ -70,6 +70,7 @@ pub enum InFlight {
         history: HistoryMove,
         passwords: Passwords,
         fallback: bool,
+        watch_failed: Option<IoError>,
     },
     /// A re-read of the current place, with `passwords`, which become the
     /// pane's when the listing arrives.

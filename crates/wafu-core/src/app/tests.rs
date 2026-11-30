@@ -1712,6 +1712,59 @@ fn watch_failure_is_logged() {
     );
 }
 
+#[test]
+fn watch_failure_during_a_move_is_logged_when_the_listing_arrives() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.press("Backspace");
+
+    harness.send(Msg::Io(IoEvent::WatchFailed {
+        side: Side::Left,
+        path: PathBuf::from("/home"),
+        error: IoError::new("too many watches"),
+    }));
+    harness.load(Side::Left, vec![file("b")]);
+
+    assert_eq!(harness.log(), vec!["Cannot watch /home: too many watches"]);
+}
+
+#[test]
+fn watch_failure_of_another_place_during_a_move_is_logged_at_once() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.press("Backspace");
+
+    harness.send(Msg::Io(IoEvent::WatchFailed {
+        side: Side::Left,
+        path: PathBuf::from("/home/user"),
+        error: IoError::new("too many watches"),
+    }));
+
+    assert_eq!(
+        harness.log(),
+        vec!["Cannot watch /home/user: too many watches"]
+    );
+}
+
+#[test]
+fn watch_failure_during_a_move_is_dropped_when_the_read_fails() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.press("Backspace");
+
+    harness.send(Msg::Io(IoEvent::WatchFailed {
+        side: Side::Left,
+        path: PathBuf::from("/home"),
+        error: IoError::new("permission denied"),
+    }));
+    harness.fail_load(Side::Left, "permission denied");
+
+    assert_eq!(
+        harness.log(),
+        [format!(
+            "Cannot read {}: permission denied",
+            shown_place("/home")
+        )]
+    );
+}
+
 // Mouse
 
 #[test]

@@ -92,6 +92,7 @@ impl App {
             history,
             passwords,
             fallback: false,
+            watch_failed: None,
         }));
     }
 
@@ -195,9 +196,13 @@ impl App {
                 history,
                 passwords,
                 fallback,
+                watch_failed,
                 ..
             }) => match result {
                 Ok(directory) => {
+                    if let Some(error) = watch_failed {
+                        self.log.push(watch_error(target.base.clone(), error));
+                    }
                     pane.enter(target, cursor, directory, history, passwords);
                     true
                 }
@@ -461,6 +466,22 @@ impl App {
             .to_string(),
         );
         self.fall_back_to(side, home, None, effects);
+    }
+
+    // A failure to watch the target of a move waits for the listing: if the
+    // read fails too, the pane does not go there, and its watch means nothing.
+    pub(super) fn watch_failed(&mut self, side: Side, path: PathBuf, error: IoError) {
+        if let Some(InFlight::Navigate {
+            target,
+            watch_failed,
+            ..
+        }) = self.panes[side.index()].loading_mut()
+            && target.base == path
+        {
+            *watch_failed = Some(error);
+            return;
+        }
+        self.log.push(watch_error(path, error));
     }
 
     pub(super) fn location_changed(&mut self, side: Side, path: &Path, effects: &mut Vec<Effect>) {
@@ -937,6 +958,10 @@ impl App {
 // only the outermost file.
 fn archive_shown(location: &Location) -> PathBuf {
     location.level_file_display(location.levels().saturating_sub(1))
+}
+
+fn watch_error(path: PathBuf, source: IoError) -> String {
+    AppError::Watch { path, source }.to_string()
 }
 
 pub(super) fn is_link_in_archive(location: &Location, kind: EntryKind) -> bool {

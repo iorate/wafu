@@ -972,8 +972,8 @@ impl App {
                 self.location_changed(side, &path, effects);
             }
             IoEvent::Drives { request, letters } => self.drives(request, letters, effects),
-            IoEvent::WatchFailed { path, error, .. }
-            | IoEvent::ConfigWatchFailed { path, error } => {
+            IoEvent::WatchFailed { side, path, error } => self.watch_failed(side, path, error),
+            IoEvent::ConfigWatchFailed { path, error } => {
                 self.log.push(
                     AppError::Watch {
                         path,
