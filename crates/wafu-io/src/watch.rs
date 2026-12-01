@@ -12,6 +12,7 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use wafu_core::{ConfigContent, ConfigFile, IoError, IoEvent, Side, nfc, read_config_chain};
 
 use crate::config::read_text;
+use crate::fs_ops::long_path;
 use crate::runtime::{OnEvent, lock};
 
 const DEBOUNCE: Duration = Duration::from_millis(200);
@@ -433,7 +434,7 @@ fn watch_contents(path: &Path, changes: Sender<Change>) -> notify::Result<Recomm
             let _ = changes.send(Change::Contents);
         }
     })?;
-    watcher.watch(path, RecursiveMode::NonRecursive)?;
+    watcher.watch(&long_path(path), RecursiveMode::NonRecursive)?;
     Ok(watcher)
 }
 
@@ -459,7 +460,7 @@ fn watch_entry(
             let _ = changes.send(change);
         }
     })?;
-    watcher.watch(dir, RecursiveMode::NonRecursive)?;
+    watcher.watch(&long_path(dir), RecursiveMode::NonRecursive)?;
     Ok(watcher)
 }
 
@@ -685,6 +686,22 @@ pub(crate) mod tests {
         assert!(counts_as_change(&rescan, |event| concerns_entry(
             event, watched, true
         )));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_directory_with_a_long_path_is_watched() {
+        let dir = TempDir::new().unwrap();
+        let long = dir
+            .path()
+            .join("d".repeat(100))
+            .join("d".repeat(100))
+            .join("d".repeat(100));
+        fs::create_dir_all(&long).unwrap();
+        fs::write(long.join("a"), b"").unwrap();
+
+        assert!(watch_contents(&long, mpsc::channel().0).is_ok());
+        assert!(watch_entry(&long, &long.join("a"), false, mpsc::channel().0).is_ok());
     }
 
     #[test]

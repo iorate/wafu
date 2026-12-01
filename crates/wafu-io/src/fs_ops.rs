@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -113,6 +114,56 @@ pub(crate) fn clipboard_files(
         Err(arboard::Error::ContentNotAvailable) => Ok(Vec::new()),
         result => result,
     })
+}
+
+// The spelling of a path that a Windows API takes when the path is too long
+// for the plain one: without it the call fails as if the path did not exist.
+// std converts the paths of its own calls like this; a call made around std
+// has to be given the converted path. The shell takes only the plain spelling.
+#[cfg(windows)]
+pub(crate) fn long_path(path: &Path) -> Cow<'_, Path> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+
+    // Below the limit of 260, with room for what a caller appends.
+    const LIMIT: usize = 248;
+
+    if path.as_os_str().encode_wide().count() < LIMIT {
+        return Cow::Borrowed(path);
+    }
+    // Resolved as std resolves the paths of its own calls, so that both mean
+    // the same directory: after `\\?\` a name is taken literally, trailing
+    // dots included.
+    let Ok(absolute) = std::path::absolute(path) else {
+        return Cow::Borrowed(path);
+    };
+    let mut components = absolute.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return Cow::Borrowed(path);
+    };
+    let mut long = match prefix.kind() {
+        Prefix::Disk(_) => {
+            let mut long = OsString::from(r"\\?\");
+            long.push(prefix.as_os_str());
+            long
+        }
+        Prefix::UNC(server, share) => {
+            let mut long = OsString::from(r"\\?\UNC\");
+            long.push(server);
+            long.push(r"\");
+            long.push(share);
+            long
+        }
+        _ => return Cow::Borrowed(path),
+    };
+    long.push(components.as_path());
+    Cow::Owned(PathBuf::from(long))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn long_path(path: &Path) -> Cow<'_, Path> {
+    Cow::Borrowed(path)
 }
 
 pub(crate) fn already_exists() -> io::Error {
@@ -345,6 +396,47 @@ mod tests {
         let error = create_file(&path).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(error.to_string(), "already exists");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn long_path_leaves_a_short_path_as_it_is() {
+        let path = format!(r"C:\{}", "d".repeat(244));
+
+        assert_eq!(long_path(Path::new(&path)), Path::new(&path));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn long_path_marks_a_long_path_on_a_drive() {
+        let name = "d".repeat(245);
+
+        assert_eq!(
+            long_path(Path::new(&format!(r"C:\{name}"))),
+            Path::new(&format!(r"\\?\C:\{name}"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn long_path_marks_a_long_path_on_a_share() {
+        let name = "d".repeat(245);
+
+        assert_eq!(
+            long_path(Path::new(&format!(r"\\server\share\{name}"))),
+            Path::new(&format!(r"\\?\UNC\server\share\{name}"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn long_path_names_the_directory_that_std_would_open() {
+        let name = "d".repeat(245);
+
+        assert_eq!(
+            long_path(Path::new(&format!(r"C:\{name}."))),
+            Path::new(&format!(r"\\?\C:\{name}"))
+        );
     }
 
     #[cfg(unix)]
