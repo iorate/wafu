@@ -225,6 +225,11 @@ pub enum Effect {
     ListDrives {
         request: RequestId,
     },
+    /// Reads the free space and the total size of the volume containing the
+    /// directory; it reports through `IoEvent::FreeSpaceRead`.
+    ReadFreeSpace {
+        path: PathBuf,
+    },
     /// Watches the configuration file and the files it extends, and reads
     /// them all again on every change to any of them.
     WatchConfig(PathBuf),
@@ -390,6 +395,15 @@ pub struct Resolved {
     pub file: Option<OsString>,
 }
 
+/// The sizes of a volume in bytes, as [`Effect::ReadFreeSpace`] reports them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FreeSpace {
+    /// The space available to the current user, which may be less than the
+    /// space not in use.
+    pub free: u64,
+    pub total: u64,
+}
+
 /// The operating system, passed in rather than detected so that the core
 /// stays independent of the environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -437,6 +451,10 @@ pub enum IoEvent {
     Drives {
         request: RequestId,
         letters: Vec<char>,
+    },
+    FreeSpaceRead {
+        path: PathBuf,
+        result: Result<FreeSpace, IoError>,
     },
     WatchFailed {
         side: Side,
@@ -837,6 +855,7 @@ impl App {
             Command::Run => self.run(effects),
             Command::RunCommandLine => self.open_input(InputKind::RunCommandLine),
             Command::PasteFiles => self.paste_files(effects),
+            Command::ShowFreeSpace => self.show_free_space(effects),
             Command::External(name) => self.run_external(&name, effects),
             Command::OpenWithOs
             | Command::Copy
@@ -972,6 +991,7 @@ impl App {
                 self.location_changed(side, &path, effects);
             }
             IoEvent::Drives { request, letters } => self.drives(request, letters, effects),
+            IoEvent::FreeSpaceRead { path, result } => self.free_space_read(&path, result),
             IoEvent::WatchFailed { path, error, .. }
             | IoEvent::ConfigWatchFailed { path, error } => {
                 self.log.push(

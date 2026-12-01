@@ -603,6 +603,18 @@ fn config_extends(text: &str, file: &Path, home: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+pub(crate) fn byte_size(bytes: u64) -> String {
+    if bytes >= 1024 {
+        format!(
+            "{} ({}B)",
+            byte_count(bytes),
+            SizeFormat::Human.format(bytes)
+        )
+    } else {
+        byte_count(bytes)
+    }
+}
+
 // Slint resolves only real family names; a generic one like `monospace` does
 // nothing on any OS, so each OS gets a named default.
 pub(crate) fn monospace_family(os: Os) -> &'static str {

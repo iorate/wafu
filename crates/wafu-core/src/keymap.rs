@@ -67,6 +67,7 @@ const DEFAULT_FILELIST: &[(&str, &str)] = &[
     ("Shift+V", "open_as_archive"),
     ("I", "calculate_size_on_disk"),
     ("Shift+I", "calculate_size"),
+    ("Ctrl+Shift+I", "show_free_space"),
     ("Y", "copy_name"),
     ("Shift+Y", "copy_path"),
     // Not Ctrl+C and Ctrl+V, since Ctrl with every letter is a jump, nor Cmd

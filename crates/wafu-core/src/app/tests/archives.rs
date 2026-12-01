@@ -658,6 +658,20 @@ fn size_calculations_are_refused_inside_an_archive() {
 }
 
 #[test]
+fn show_free_space_is_refused_inside_an_archive() {
+    let mut harness = inside();
+    harness.take_effects();
+
+    harness.press("Ctrl+Shift+I");
+
+    assert_eq!(harness.take_effects(), vec![]);
+    assert_eq!(
+        harness.log(),
+        ["Cannot run show_free_space: not available inside an archive"]
+    );
+}
+
+#[test]
 fn find_is_refused_inside_an_archive() {
     let mut harness = inside();
 

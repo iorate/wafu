@@ -27,6 +27,7 @@ use crate::archive::{
 #[cfg(windows)]
 use crate::color_scheme::{ColorSchemeWatch, watch_color_scheme};
 use crate::drives::drives;
+use crate::free_space::free_space;
 use crate::fs_ops::{
     clipboard_files, create_file, mkdir, open_with_os, rename, set_clipboard, set_clipboard_files,
 };
@@ -178,6 +179,7 @@ impl Runtime {
                 lock(&self.watcher).watch(side, path, &self.on_event);
             }
             Effect::ListDrives { request } => self.list_drives(request),
+            Effect::ReadFreeSpace { path } => self.read_free_space(path),
             Effect::WatchConfig(path) => {
                 let watcher = watch_config(&path, &self.paths.home, &self.on_event);
                 *lock(&self.config_watcher) = Some(watcher);
@@ -399,6 +401,22 @@ impl Runtime {
                 });
             })
             .expect("the drives thread should start");
+    }
+
+    // A thread of its own as well: a network volume that does not answer
+    // would otherwise hold up the window or a read lane.
+    fn read_free_space(&self, path: PathBuf) {
+        let on_event = Arc::clone(&self.on_event);
+        thread::Builder::new()
+            .name("wafu-io-free-space".to_owned())
+            .spawn(move || {
+                let result = match panic::catch_unwind(|| free_space(&path)) {
+                    Ok(result) => result.map_err(|error| IoError::new(error.to_string())),
+                    Err(payload) => Err(panic_error(&*payload)),
+                };
+                on_event(IoEvent::FreeSpaceRead { path, result });
+            })
+            .expect("the free space thread should start");
     }
 }
 
@@ -1005,6 +1023,23 @@ mod tests {
         };
         assert_eq!(request, RequestId(1));
         assert_eq!(letters.is_empty(), !cfg!(windows));
+    }
+
+    #[test]
+    fn read_free_space_reports_the_sizes_of_the_volume() {
+        let dir = TempDir::new().unwrap();
+        let (runtime, events) = runtime();
+
+        runtime.run(Effect::ReadFreeSpace {
+            path: dir.path().to_owned(),
+        });
+
+        let IoEvent::FreeSpaceRead { path, result } = events.recv_timeout(TIMEOUT).unwrap() else {
+            panic!("expected FreeSpaceRead");
+        };
+        assert_eq!(path, dir.path());
+        let space = result.unwrap();
+        assert!(space.total > 0 && space.free <= space.total);
     }
 
     #[test]
