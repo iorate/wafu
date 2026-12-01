@@ -115,6 +115,9 @@ impl Runtime {
     }
 
     /// Runs an effect. Effects that are not for the I/O layer are ignored.
+    // One match with every variant listed, so that a new effect has to be
+    // either handled or ignored here.
+    #[allow(clippy::too_many_lines)]
     pub fn run(&self, effect: Effect) {
         match effect {
             Effect::ReadDir {
@@ -224,7 +227,79 @@ impl Runtime {
                     error,
                 });
             }
-            effect => self.run_file_effect(effect),
+            Effect::StartOperation(spec) => {
+                let (sender, replies) = mpsc::channel();
+                *lock(&self.operation) = Some(sender);
+                let owner_window = *lock(&self.owner_window);
+                let nested = Arc::clone(&self.nested);
+                let on_event = Arc::clone(&self.on_event);
+                thread::Builder::new()
+                    .name("wafu-io-operation".to_owned())
+                    .spawn(move || {
+                        let report = |event: OperationEvent| on_event(IoEvent::Operation(event));
+                        if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| {
+                            #[cfg(test)]
+                            assert_ne!(first_source(&spec), Path::new(PANIC_PATH), "injected");
+                            run_operation(&spec, owner_window, &nested, &replies, &report);
+                        })) {
+                            on_event(IoEvent::Operation(OperationEvent::Finished(
+                                Outcome::Failed {
+                                    on: FailedOn::Whole,
+                                    at_destination: false,
+                                    error: panic_error(&*payload),
+                                },
+                            )));
+                        }
+                    })
+                    .expect("the operation thread should start");
+            }
+            Effect::OperationReply(reply) => {
+                if let Some(sender) = lock(&self.operation).as_ref() {
+                    let _ = sender.send(reply);
+                }
+            }
+            Effect::Rename { from, to } => {
+                let error = io_error(rename(&from, &to));
+                (self.on_event)(IoEvent::Changed {
+                    change: Change::Renamed { from, to },
+                    error,
+                });
+            }
+            Effect::Mkdir(path) => {
+                let error = io_error(mkdir(&path));
+                (self.on_event)(IoEvent::Changed {
+                    change: Change::DirCreated(path),
+                    error,
+                });
+            }
+            Effect::CreateFile(path) => {
+                let error = io_error(create_file(&path));
+                (self.on_event)(IoEvent::Changed {
+                    change: Change::FileCreated(path),
+                    error,
+                });
+            }
+            Effect::Clipboard { text, about } => {
+                let error = io_error(set_clipboard(&mut lock(&self.clipboard), &text));
+                (self.on_event)(IoEvent::ClipboardSet { about, error });
+            }
+            Effect::ClipboardFiles(paths) => {
+                let error = io_error(set_clipboard_files(&mut lock(&self.clipboard), &paths));
+                (self.on_event)(IoEvent::ClipboardFilesSet { paths, error });
+            }
+            Effect::ReadClipboardFiles { dest } => {
+                let result = clipboard_files(&mut lock(&self.clipboard))
+                    .map_err(|error| IoError::new(error.to_string()));
+                (self.on_event)(IoEvent::ClipboardFilesRead { dest, result });
+            }
+            Effect::OpenWithOs(path) => {
+                let error = io_error(open_with_os(&path));
+                (self.on_event)(IoEvent::Opened { path, error });
+            }
+            Effect::Quit
+            | Effect::ShellMenu { .. }
+            | Effect::DragFiles(_)
+            | Effect::PickDirectory { .. } => {}
         }
     }
 
@@ -311,81 +386,6 @@ impl Runtime {
     #[cfg(not(unix))]
     fn load_shell_env(&self) {
         (self.on_event)(IoEvent::ShellEnvLoaded { error: None });
-    }
-
-    fn run_file_effect(&self, effect: Effect) {
-        match effect {
-            Effect::StartOperation(spec) => {
-                let (sender, replies) = mpsc::channel();
-                *lock(&self.operation) = Some(sender);
-                let owner_window = *lock(&self.owner_window);
-                let nested = Arc::clone(&self.nested);
-                let on_event = Arc::clone(&self.on_event);
-                thread::Builder::new()
-                    .name("wafu-io-operation".to_owned())
-                    .spawn(move || {
-                        let report = |event: OperationEvent| on_event(IoEvent::Operation(event));
-                        if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| {
-                            #[cfg(test)]
-                            assert_ne!(first_source(&spec), Path::new(PANIC_PATH), "injected");
-                            run_operation(&spec, owner_window, &nested, &replies, &report);
-                        })) {
-                            on_event(IoEvent::Operation(OperationEvent::Finished(
-                                Outcome::Failed {
-                                    on: FailedOn::Whole,
-                                    at_destination: false,
-                                    error: panic_error(&*payload),
-                                },
-                            )));
-                        }
-                    })
-                    .expect("the operation thread should start");
-            }
-            Effect::OperationReply(reply) => {
-                if let Some(sender) = lock(&self.operation).as_ref() {
-                    let _ = sender.send(reply);
-                }
-            }
-            Effect::Rename { from, to } => {
-                let error = io_error(rename(&from, &to));
-                (self.on_event)(IoEvent::Changed {
-                    change: Change::Renamed { from, to },
-                    error,
-                });
-            }
-            Effect::Mkdir(path) => {
-                let error = io_error(mkdir(&path));
-                (self.on_event)(IoEvent::Changed {
-                    change: Change::DirCreated(path),
-                    error,
-                });
-            }
-            Effect::CreateFile(path) => {
-                let error = io_error(create_file(&path));
-                (self.on_event)(IoEvent::Changed {
-                    change: Change::FileCreated(path),
-                    error,
-                });
-            }
-            Effect::Clipboard { text, about } => {
-                let error = io_error(set_clipboard(&mut lock(&self.clipboard), &text));
-                (self.on_event)(IoEvent::ClipboardSet { about, error });
-            }
-            Effect::ClipboardFiles(paths) => {
-                let error = io_error(set_clipboard_files(&mut lock(&self.clipboard), &paths));
-                (self.on_event)(IoEvent::ClipboardFilesSet { paths, error });
-            }
-            Effect::ReadClipboardFiles { dest } => {
-                let result = clipboard_files(&mut lock(&self.clipboard))
-                    .map_err(|error| IoError::new(error.to_string()));
-                (self.on_event)(IoEvent::ClipboardFilesRead { dest, result });
-            }
-            Effect::OpenWithOs(path) => {
-                let error = io_error(open_with_os(&path));
-                (self.on_event)(IoEvent::Opened { path, error });
-            }
-            _ => {}
-        }
     }
 
     // A thread of its own: `metadata` on a root may wait for a drive to spin
