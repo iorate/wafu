@@ -139,6 +139,7 @@ These commands work only in the text preview.
 | `shell_menu` | `\` | Run a shell menu command on the marked items or the item under the cursor (Windows only) |
 | `calculate_size` | `Shift+I` | Log the total size of the marked items or the item under the cursor |
 | `calculate_size_on_disk` | `I` | Log the disk space taken by the marked items or the item under the cursor |
+| `show_free_space` | `Ctrl+Shift+I` | Log the free space on the volume containing the active pane's directory |
 
 ## Archives
 

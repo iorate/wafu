@@ -165,8 +165,8 @@ pub enum AppError {
     ClipboardFailed { what: String, source: IoError },
     #[error("Cannot run {}: the pane is inside an archive", Command::PasteFiles)]
     PasteIntoArchive,
-    #[error("Cannot run {}: the pane has no location", Command::PasteFiles)]
-    NoPasteLocation,
+    #[error("Cannot run {command}: the pane has no location")]
+    NoLocation { command: Command },
     #[error("Cannot run {}: the clipboard has no files", Command::PasteFiles)]
     NoFilesToPaste,
     #[error("Cannot run {}: another command is in progress", Command::PasteFiles)]
@@ -183,6 +183,8 @@ pub enum AppError {
     DragInArchive,
     #[error("Cannot drag {target}: {source}")]
     DragFailed { target: String, source: IoError },
+    #[error("Cannot read free space of {}: {source}", path.display())]
+    FreeSpaceFailed { path: PathBuf, source: IoError },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

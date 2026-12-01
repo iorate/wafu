@@ -3,8 +3,11 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use super::navigation::{link_in_archive, links_in_archive};
-use super::{App, Change, ClipboardText, Effect, MenuAnchor, Os, PreviewSource, Side, SpawnName};
+use super::{
+    App, Change, ClipboardText, Effect, FreeSpace, MenuAnchor, Os, PreviewSource, Side, SpawnName,
+};
 use crate::command::{Command, Context};
+use crate::config::byte_size;
 use crate::entry::{Entry, EntryKind};
 use crate::error::{AppError, IoError, TargetProblem};
 use crate::external::{CommandLine, Expansion, ListPlaceholder, Placeholder, SinglePlaceholder};
@@ -1064,7 +1067,12 @@ impl App {
             return;
         }
         if location.base.as_os_str().is_empty() {
-            self.log.push(AppError::NoPasteLocation.to_string());
+            self.log.push(
+                AppError::NoLocation {
+                    command: Command::PasteFiles,
+                }
+                .to_string(),
+            );
             return;
         }
         let dest = location.base.clone();
@@ -1110,6 +1118,38 @@ impl App {
             operation.paste = true;
             operation.log.set_pasted(paths);
         }
+    }
+
+    pub(super) fn show_free_space(&mut self, effects: &mut Vec<Effect>) {
+        let command = Command::ShowFreeSpace;
+        let location = self.active_pane().location();
+        if location.base.as_os_str().is_empty() {
+            self.log.push(AppError::NoLocation { command }.to_string());
+            return;
+        }
+        if location.in_archive() {
+            self.log.push(AppError::InArchive { command }.to_string());
+            return;
+        }
+        let path = location.base.clone();
+        effects.push(Effect::ReadFreeSpace { path });
+    }
+
+    pub(super) fn free_space_read(&mut self, path: &Path, result: Result<FreeSpace, IoError>) {
+        let line = match result {
+            Ok(FreeSpace { free, total }) => format!(
+                "Free space on the volume containing {}: {} free, {} total",
+                path.display(),
+                byte_size(free),
+                byte_size(total)
+            ),
+            Err(source) => AppError::FreeSpaceFailed {
+                path: path.to_owned(),
+                source,
+            }
+            .to_string(),
+        };
+        self.log.push(line);
     }
 
     // The passwords the pane knows for the archive levels `location` shares

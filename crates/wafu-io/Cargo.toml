@@ -30,6 +30,9 @@ zip.workspace = true
 [target.'cfg(not(windows))'.dependencies]
 trash.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = [

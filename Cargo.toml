@@ -40,6 +40,8 @@ raw-window-handle = "0.6.2"
 # The default xdg-portal backend on Linux needs no GTK development packages to
 # build, which the gtk3 backend would.
 rfd = "0.18.0"
+# Reads the sizes of a volume on Unix without unsafe code of wafu-io's own.
+rustix = { version = "1.1.6", features = ["fs"] }
 same-file = "1.0.6"
 serde = "1.0.229"
 shlex = "2.0.1"

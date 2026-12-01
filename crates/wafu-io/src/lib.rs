@@ -14,6 +14,7 @@ mod config;
 mod drag;
 mod drives;
 mod elevation;
+mod free_space;
 mod fs_ops;
 #[cfg(windows)]
 mod message;

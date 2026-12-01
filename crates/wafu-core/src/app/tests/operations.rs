@@ -1,7 +1,9 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::app::{Change, ClipboardText, Effect, IoEvent, MenuAnchor, Msg, Os, Side, SpawnName};
+use crate::app::{
+    Change, ClipboardText, Effect, FreeSpace, IoEvent, MenuAnchor, Msg, Os, Side, SpawnName,
+};
 use crate::command::Command;
 use crate::entry::{Entry, EntryKind, SpecialKind};
 use crate::error::IoError;
@@ -2680,6 +2682,68 @@ fn files_read_from_the_clipboard_under_a_popup_are_not_pasted() {
     assert_eq!(
         harness.log(),
         ["Cannot run paste_files: another command is in progress"]
+    );
+}
+
+#[test]
+fn show_free_space_reads_the_volume_of_the_active_pane_and_logs_its_sizes() {
+    let mut harness = three_files();
+    harness.press("Tab");
+    harness.take_effects();
+
+    harness.press("Ctrl+Shift+I");
+
+    assert_eq!(
+        harness.take_effects(),
+        [Effect::ReadFreeSpace {
+            path: PathBuf::from(RIGHT)
+        }]
+    );
+    harness.send(Msg::Io(IoEvent::FreeSpaceRead {
+        path: PathBuf::from(RIGHT),
+        result: Ok(FreeSpace {
+            free: 123_456_789_012,
+            total: 500_000_000_000,
+        }),
+    }));
+    assert_eq!(
+        harness.log(),
+        [format!(
+            "Free space on the volume containing {RIGHT}: 123,456,789,012 bytes (115GB) free, 500,000,000,000 bytes (466GB) total"
+        )]
+    );
+}
+
+#[test]
+fn show_free_space_without_a_location_is_logged() {
+    let mut harness = Harness::start_both_pending(Os::Linux, LEFT, RIGHT);
+    harness.load(Side::Left, vec![file("a")]);
+    harness.press("Esc");
+    harness.press("Tab");
+    harness.take_effects();
+
+    harness.press("Ctrl+Shift+I");
+
+    assert_eq!(harness.take_effects(), vec![]);
+    assert_eq!(
+        harness.log().last().map(String::as_str),
+        Some("Cannot run show_free_space: the pane has no location")
+    );
+}
+
+#[test]
+fn free_space_that_cannot_be_read_is_logged() {
+    let mut harness = three_files();
+    harness.take_effects();
+
+    harness.send(Msg::Io(IoEvent::FreeSpaceRead {
+        path: PathBuf::from(LEFT),
+        result: Err(IoError::new("denied")),
+    }));
+
+    assert_eq!(
+        harness.log(),
+        [format!("Cannot read free space of {LEFT}: denied")]
     );
 }
 

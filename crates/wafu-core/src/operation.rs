@@ -2,7 +2,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::config::{SizeFormat, byte_count};
+use crate::config::byte_size;
 use crate::error::IoError;
 use crate::filter::Filter;
 use crate::location::{ArchiveFormat, ArchivePath, Location, Passwords};
@@ -792,21 +792,16 @@ impl OperationLog {
         } else {
             "Size"
         };
-        let human = if bytes >= 1024 {
-            format!(" ({}B)", SizeFormat::Human.format(bytes))
-        } else {
-            String::new()
-        };
         let unreadable = if unreadable > 0 {
             format!(" ({unreadable} unreadable)")
         } else {
             String::new()
         };
         format!(
-            "{size} of {} in {}: {}{human}, {directories} {}, {files} {}{unreadable}",
+            "{size} of {} in {}: {}, {directories} {}, {files} {}{unreadable}",
             Subject::all(self.names.as_slice()),
             self.from,
-            byte_count(bytes),
+            byte_size(bytes),
             plural(directories, "directory", "directories"),
             plural(files, "file", "files"),
         )

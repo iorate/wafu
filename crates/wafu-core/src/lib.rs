@@ -37,8 +37,8 @@ mod view;
 
 pub use app::{
     App, Change, ClipboardText, ColorScheme, ConfigContent, ConfigFile, ConfigSource, Effect,
-    IoEvent, MenuAnchor, MouseInput, Msg, Os, PreviewSource, ReadError, Resolved, Side, SpawnKind,
-    SpawnName, Start,
+    FreeSpace, IoEvent, MenuAnchor, MouseInput, Msg, Os, PreviewSource, ReadError, Resolved, Side,
+    SpawnKind, SpawnName, Start,
 };
 pub use command::Command;
 pub use commands_doc::commands_doc;

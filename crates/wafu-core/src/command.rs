@@ -423,6 +423,11 @@ const NAMES: &[(Command, &str, &str)] = &[
         "Log the disk space taken by the marked items or the item under the cursor",
     ),
     (
+        Command::ShowFreeSpace,
+        "show_free_space",
+        "Log the free space on the volume containing the active pane's directory",
+    ),
+    (
         Command::OpenAsArchive,
         "open_as_archive",
         "Open the file under the cursor as an archive, whatever its extension",
@@ -585,6 +590,7 @@ pub enum Command {
     /// Logs the number of files and directories and the total space the
     /// targets take up on disk, counting what is inside directories.
     CalculateSizeOnDisk,
+    ShowFreeSpace,
     OpenAsArchive,
     Extract,
     ExtractHere,
@@ -766,6 +772,7 @@ impl Command {
             | Self::Drives
             | Self::GoPrevDrive
             | Self::GoNextDrive
+            | Self::ShowFreeSpace
             | Self::FocusLeft
             | Self::FocusRight
             | Self::FocusOther

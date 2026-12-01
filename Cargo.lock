@@ -5531,6 +5531,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "open",
  "raw-window-handle",
+ "rustix 1.1.6",
  "same-file",
  "tar",
  "tempfile",
