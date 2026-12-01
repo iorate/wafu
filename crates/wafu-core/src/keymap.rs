@@ -29,7 +29,7 @@ const DEFAULT_FILELIST: &[(&str, &str)] = &[
     ("H", "history"),
     ("Ctrl+Shift+Left", "go_back"),
     ("Ctrl+Shift+Right", "go_forward"),
-    ("Ctrl+Shift+H", "clear_history"),
+    ("Alt+H", "clear_history"),
     ("L", "drives"),
     ("Ctrl+Left", "go_prev_drive"),
     ("Ctrl+Right", "go_next_drive"),
@@ -67,7 +67,7 @@ const DEFAULT_FILELIST: &[(&str, &str)] = &[
     ("Shift+V", "open_as_archive"),
     ("I", "calculate_size_on_disk"),
     ("Shift+I", "calculate_size"),
-    ("Ctrl+Shift+I", "show_free_space"),
+    ("Alt+I", "show_free_space"),
     ("Y", "copy_name"),
     ("Shift+Y", "copy_path"),
     // Not Ctrl+C and Ctrl+V, since Ctrl with every letter is a jump, nor Cmd

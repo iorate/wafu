@@ -27,7 +27,7 @@ To bind keys to these commands, see [Keys](configuration.md#keys). A command wor
 | `history` | `H` | Go to a directory picked from the history of the active or the other pane |
 | `go_back` | `Ctrl+Shift+Left` | Go back in the active pane's history |
 | `go_forward` | `Ctrl+Shift+Right` | Go forward in the active pane's history |
-| `clear_history` | `Ctrl+Shift+H` | Clear the history of both panes |
+| `clear_history` | `Alt+H` | Clear the history of both panes |
 | `drives` | `L` | Go to the drive picked from the list (Windows only) |
 | `go_prev_drive` | `Ctrl+Left` | Go to the previous drive, wrapping around (Windows only) |
 | `go_next_drive` | `Ctrl+Right` | Go to the next drive, wrapping around (Windows only) |
@@ -139,7 +139,7 @@ These commands work only in the text preview.
 | `shell_menu` | `\` | Run a shell menu command on the marked items or the item under the cursor (Windows only) |
 | `calculate_size` | `Shift+I` | Log the total size of the marked items or the item under the cursor |
 | `calculate_size_on_disk` | `I` | Log the disk space taken by the marked items or the item under the cursor |
-| `show_free_space` | `Ctrl+Shift+I` | Log the free space on the volume containing the active pane's directory |
+| `show_free_space` | `Alt+I` | Log the free space on the volume containing the active pane's directory |
 
 ## Archives
 
