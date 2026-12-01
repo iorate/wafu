@@ -41,7 +41,7 @@ fn shell_delete(path: &Path, owner_window: Option<isize>) -> windows::core::Resu
         // SAFETY: `window` is the handle of the application window, which outlives the operation.
         unsafe { operation.SetOwnerWindow(HWND(window as *mut _)) }?;
     }
-    let name = HSTRING::from(path.as_os_str());
+    let name = HSTRING::from(crate::shell_menu::plain_path(path).as_os_str());
     // SAFETY: `name` is NUL-terminated and outlives the call; a bind context is optional.
     let item: IShellItem = unsafe { SHCreateItemFromParsingName(&name, None) }?;
     // SAFETY: `item` is a live shell item; a progress sink is optional.

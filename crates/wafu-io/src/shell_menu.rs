@@ -1,4 +1,6 @@
-use std::path::Path;
+use std::borrow::Cow;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use thiserror::Error;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -74,7 +76,7 @@ pub(crate) fn bind_items<T: Interface>(
 ) -> windows::core::Result<T> {
     let mut pidls: Vec<*const ITEMIDLIST> = Vec::with_capacity(paths.len());
     let parse = |path: &Path| -> windows::core::Result<*const ITEMIDLIST> {
-        let name = HSTRING::from(path.as_os_str());
+        let name = HSTRING::from(plain_path(path).as_os_str());
         let mut pidl = std::ptr::null_mut();
         // SAFETY: `name` is NUL-terminated and outlives the call; `pidl` receives
         // an item list that is freed below.
@@ -95,6 +97,28 @@ pub(crate) fn bind_items<T: Interface>(
         unsafe { ILFree(Some(pidl)) };
     }
     array
+}
+
+// The shell rejects a path that starts with `\\?\`, which a pane has when the
+// user typed its path that way, so the path is given in its usual spelling.
+pub(crate) fn plain_path(path: &Path) -> Cow<'_, Path> {
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return Cow::Borrowed(path);
+    };
+    let mut plain = match prefix.kind() {
+        Prefix::VerbatimDisk(letter) => OsString::from(format!("{}:", char::from(letter))),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut plain = OsString::from(r"\\");
+            plain.push(server);
+            plain.push(r"\");
+            plain.push(share);
+            plain
+        }
+        _ => return Cow::Borrowed(path),
+    };
+    plain.push(components.as_path());
+    Cow::Owned(PathBuf::from(plain))
 }
 
 enum Handler {
@@ -157,7 +181,8 @@ fn track(
         return Ok(());
     }
     let verb = (chosen - FIRST_COMMAND) as usize;
-    let directory = HSTRING::from(first.parent().unwrap_or(first).as_os_str());
+    let directory = plain_path(first.parent().unwrap_or(first));
+    let directory = HSTRING::from(directory.as_os_str());
     let info = CMINVOKECOMMANDINFOEX {
         cbSize: u32::try_from(size_of::<CMINVOKECOMMANDINFOEX>()).unwrap_or(0),
         fMask: SEE_MASK_UNICODE | CMIC_MASK_PTINVOKE,
@@ -232,4 +257,26 @@ unsafe extern "system" fn forward_menu_messages(
     }
     // SAFETY: the standard continuation of a subclass chain.
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_path_drops_the_mark_of_a_path_on_a_drive() {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\C:\Users\me\a.txt")),
+            Path::new(r"C:\Users\me\a.txt")
+        );
+        assert_eq!(plain_path(Path::new(r"\\?\C:\")), Path::new(r"C:\"));
+    }
+
+    #[test]
+    fn plain_path_drops_the_mark_of_a_path_on_a_share() {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\server\share\a.txt")),
+            Path::new(r"\\server\share\a.txt")
+        );
+    }
 }
