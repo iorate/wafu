@@ -97,6 +97,7 @@ fn spawn_elevated(exe: &Path, args: &[OsString]) -> std::io::Result<()> {
     use windows::core::{HSTRING, w};
 
     use crate::com::ComScope;
+    use crate::win32::win32_error;
 
     let file = HSTRING::from(exe.as_os_str());
     let parameters = command_line(args);
@@ -114,7 +115,7 @@ fn spawn_elevated(exe: &Path, args: &[OsString]) -> std::io::Result<()> {
     };
     // SAFETY: `info` is fully initialized, and the strings it points to
     // outlive the call.
-    unsafe { ShellExecuteExW(&raw mut info) }.map_err(std::io::Error::other)
+    unsafe { ShellExecuteExW(&raw mut info) }.map_err(win32_error)
 }
 
 #[cfg(not(windows))]

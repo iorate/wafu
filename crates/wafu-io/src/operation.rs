@@ -921,6 +921,8 @@ fn allocation_size(path: &Path) -> io::Result<u64> {
         FILE_STANDARD_INFO, FileStandardInfo, GetFileInformationByHandleEx,
     };
 
+    use crate::win32::win32_error;
+
     // Opened for its attributes only and without following a reparse point,
     // so that the file is not read and a cloud file is not downloaded.
     let file = fs::OpenOptions::new()
@@ -940,7 +942,8 @@ fn allocation_size(path: &Path) -> io::Result<u64> {
             (&raw mut info).cast(),
             length,
         )
-    }?;
+    }
+    .map_err(win32_error)?;
     Ok(u64::try_from(info.AllocationSize).unwrap_or(0))
 }
 
@@ -968,6 +971,8 @@ fn sizes_in(dir: &Path) -> io::Result<Vec<Child>> {
         FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FileIdBothDirectoryInfo,
         GetFileInformationByHandleEx,
     };
+
+    use crate::win32::win32_error;
 
     let handle = fs::OpenOptions::new()
         .access_mode(FILE_LIST_DIRECTORY.0)
@@ -998,9 +1003,9 @@ fn sizes_in(dir: &Path) -> io::Result<Vec<Child>> {
             // The first call fails this way when there is no entry at all,
             // which happens in an empty drive root, as it has no `.` and `..`.
             Err(error) if first && error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => break,
-            Err(error) if first => return Err(error.into()),
+            Err(error) if first => return Err(win32_error(error)),
             Err(error) => {
-                entries.push(Err(error.into()));
+                entries.push(Err(win32_error(error)));
                 break;
             }
             Ok(()) => {}

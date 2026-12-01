@@ -34,6 +34,8 @@ mod time;
 mod trash;
 mod watch;
 #[cfg(windows)]
+mod win32;
+#[cfg(windows)]
 mod window_icon;
 #[cfg(windows)]
 mod window_place;
