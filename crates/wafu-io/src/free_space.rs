@@ -11,7 +11,7 @@ pub(crate) fn free_space(path: &Path) -> io::Result<FreeSpace> {
     use windows::core::HSTRING;
 
     // A UNC name is accepted only with a trailing backslash.
-    let mut dir = path.as_os_str().to_owned();
+    let mut dir = crate::fs_ops::long_path(path).into_owned().into_os_string();
     if !dir.as_encoded_bytes().ends_with(b"\\") {
         dir.push("\\");
     }
@@ -43,4 +43,24 @@ pub(crate) fn free_space(path: &Path) -> io::Result<FreeSpace> {
         free: stat.f_bavail.saturating_mul(stat.f_frsize),
         total: stat.f_blocks.saturating_mul(stat.f_frsize),
     })
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn a_directory_with_a_long_path_is_read() {
+        let dir = TempDir::new().unwrap();
+        let long = dir
+            .path()
+            .join("d".repeat(100))
+            .join("d".repeat(100))
+            .join("d".repeat(100));
+        std::fs::create_dir_all(&long).unwrap();
+
+        assert!(free_space(&long).is_ok());
+    }
 }
