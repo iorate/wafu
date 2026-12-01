@@ -775,8 +775,16 @@ impl App {
             Command::GoBack => self.go_back(effects),
             Command::GoForward => self.go_forward(effects),
             Command::ClearHistory => {
+                let had_history = self
+                    .panes
+                    .iter()
+                    .any(|pane| pane.history().items().len() > 1);
                 for pane in &mut self.panes {
                     pane.clear_history();
+                }
+                if had_history {
+                    self.log
+                        .push("Cleared the history of both panes".to_owned());
                 }
             }
             Command::Drives => self.list_drives(DrivePurpose::Show, command, effects),
