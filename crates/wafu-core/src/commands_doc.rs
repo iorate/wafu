@@ -11,7 +11,7 @@ WAFU_UPDATE_DOCS=1 cargo test -p wafu-core --test commands_doc -->
 
 # Commands
 
-To bind keys to these commands, see [Keys](configuration.md#keys). \
+To bind keys to these commands, see [`[keys]`](configuration.md#keys). \
 A command works only in the file list unless its section or its description says otherwise.
 ";
 
