@@ -2,7 +2,7 @@
 
 # Configuration
 
-wafu reads its settings from a TOML file and applies a change as soon as the file is saved.
+wafu reads its settings from a [TOML](https://toml.io/) file and applies a change as soon as the file is saved.
 
 | OS | Path |
 |---|---|
@@ -14,7 +14,7 @@ wafu reads its settings from a TOML file and applies a change as soon as the fil
 
 An item you leave out takes its default. A mistake in the file is reported in the log.
 
-## Sharing settings between machines
+## `extends`
 
 `extends` names a file, such as one in your dotfiles, that the configuration file builds on:
 
@@ -29,7 +29,7 @@ The configuration file applies over what it extends, and each file in an array o
 
 A relative path is taken from the directory of the file that names it.
 
-## File list
+## `[filelist]`
 
 <!-- generated:filelist -->
 
@@ -54,7 +54,7 @@ A relative path is taken from the directory of the file that names it.
 
 <!-- /generated -->
 
-## Preview
+## `[preview]`
 
 `[preview.text]` is for the text preview, its binary mode included:
 
@@ -80,7 +80,7 @@ A relative path is taken from the directory of the file that names it.
 
 <!-- /generated -->
 
-## Log
+## `[log]`
 
 <!-- generated:log -->
 
@@ -90,7 +90,7 @@ A relative path is taken from the directory of the file that names it.
 
 <!-- /generated -->
 
-## Programs
+## `[programs]`
 
 <!-- generated:programs -->
 
@@ -107,7 +107,7 @@ With `use_login_shell_env`, wafu runs your shell once at startup as an interacti
 [ -z "$WAFU_RESOLVING_ENVIRONMENT" ] && exec tmux
 ```
 
-## Fonts
+## `[font]`
 
 `[font]` sets the font for the whole window:
 
@@ -128,7 +128,7 @@ family = "Consolas"
 size = 16
 ```
 
-## Colors
+## `[colors]`
 
 <!-- generated:colors -->
 
@@ -172,7 +172,7 @@ zip = "#ff8080"
 7z = "#ff8080"
 ```
 
-## Bookmarks
+## `[[bookmarks]]`
 
 ```toml
 [[bookmarks]]
@@ -187,7 +187,7 @@ path = "~/projects"
 
 `key` is optional: a digit or a letter that picks the bookmark at once in the bookmarks popup.
 
-## Commands
+## `[commands]`
 
 `[commands]` gives a name to an external command line. Bind it to a key in `[keys.filelist]` as `"$NAME"`.
 
@@ -216,7 +216,7 @@ Inside an archive, the items that `{cursor_path}`, `{marked_paths}`, or `{paths}
 
 The lines typed into the dialogs of `run` and `run_command_line` follow the same rules.
 
-## Alternative open
+## `[open_alternative]`
 
 `open_alternative` (`Shift+Enter` in the file list) opens the item under the cursor in a program you choose for its kind:
 
@@ -232,7 +232,7 @@ pdf = "sumatrapdf {path}"
 
 The lines follow the rules of [external commands](#commands), with `{path}`, the item under the cursor, as their only placeholder.
 
-## Keys
+## `[keys]`
 
 `[keys.filelist]`, `[keys.preview.image]`, and `[keys.preview.text]` bind keys in the file list, the image preview, and the text preview. Keys you do not bind keep their defaults.
 

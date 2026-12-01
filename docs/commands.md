@@ -2,7 +2,7 @@
 
 # Commands
 
-To bind keys to these commands, see [Keys](configuration.md#keys). A command works only in the file list unless its section or its description says otherwise.
+To bind keys to these commands, see [`[keys]`](configuration.md#keys). A command works only in the file list unless its section or its description says otherwise.
 
 ## Opening
 
