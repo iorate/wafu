@@ -2330,6 +2330,26 @@ fn clear_history_keeps_only_the_current_place_of_both_panes() {
     assert_eq!(harness.history(Side::Left), [shown_place("/home")]);
     assert_eq!(harness.history(Side::Right), [shown_place("/")]);
     assert_eq!(harness.take_effects(), vec![]);
+    assert_eq!(harness.log(), ["Cleared the history of both panes"]);
+}
+
+#[test]
+fn clear_history_logs_when_only_one_pane_has_history() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.press("Backspace");
+    harness.load(Side::Left, vec![]);
+
+    harness.press("Alt+H");
+
+    assert_eq!(harness.log(), ["Cleared the history of both panes"]);
+}
+
+#[test]
+fn clear_history_logs_nothing_when_there_is_nothing_to_clear() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+
+    harness.press("Alt+H");
+
     assert_eq!(harness.log(), Vec::<String>::new());
 }
 
