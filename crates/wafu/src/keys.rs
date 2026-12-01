@@ -34,8 +34,9 @@ const NAMED: [(Key, &str); 27] = [
 
 // On macOS the Option key composes a character instead of modifying the
 // letter, so the composed character is mapped back to its letter. This is the
-// US layout; e, i, n, and u are dead keys there and never arrive. Combinations
-// with Shift compose other characters and are not mapped back either.
+// US layout; e, i, n, and u are dead keys there, which arrive as the plain
+// letter and need no entry. Combinations with Shift compose other characters
+// and are not mapped back, so Alt+Shift with a letter never matches on macOS.
 const OPTION_LAYER: [(char, char); 22] = [
     ('å', 'a'),
     ('∫', 'b'),

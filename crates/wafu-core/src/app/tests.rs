@@ -2325,7 +2325,7 @@ fn clear_history_keeps_only_the_current_place_of_both_panes() {
     harness.load(Side::Right, vec![]);
     harness.take_effects();
 
-    harness.press("Ctrl+Shift+H");
+    harness.press("Alt+H");
 
     assert_eq!(harness.history(Side::Left), [shown_place("/home")]);
     assert_eq!(harness.history(Side::Right), [shown_place("/")]);

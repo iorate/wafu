@@ -662,7 +662,7 @@ fn show_free_space_is_refused_inside_an_archive() {
     let mut harness = inside();
     harness.take_effects();
 
-    harness.press("Ctrl+Shift+I");
+    harness.press("Alt+I");
 
     assert_eq!(harness.take_effects(), vec![]);
     assert_eq!(

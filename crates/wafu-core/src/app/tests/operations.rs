@@ -2691,7 +2691,7 @@ fn show_free_space_reads_the_volume_of_the_active_pane_and_logs_its_sizes() {
     harness.press("Tab");
     harness.take_effects();
 
-    harness.press("Ctrl+Shift+I");
+    harness.press("Alt+I");
 
     assert_eq!(
         harness.take_effects(),
@@ -2722,7 +2722,7 @@ fn show_free_space_without_a_location_is_logged() {
     harness.press("Tab");
     harness.take_effects();
 
-    harness.press("Ctrl+Shift+I");
+    harness.press("Alt+I");
 
     assert_eq!(harness.take_effects(), vec![]);
     assert_eq!(
