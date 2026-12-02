@@ -55,6 +55,8 @@ pub struct Ui {
     right_rows: Rc<VecModel<Row>>,
     left_marks: Rc<VecModel<bool>>,
     right_marks: Rc<VecModel<bool>>,
+    left_info: Rc<VecModel<SharedString>>,
+    right_info: Rc<VecModel<SharedString>>,
     log_shown: Rc<VecModel<LogLine>>,
     log_before: Rc<VecModel<LogLine>>,
     log_tail: Rc<VecModel<LogLine>>,
@@ -111,6 +113,8 @@ impl Ui {
                 right_rows: Rc::new(VecModel::default()),
                 left_marks: Rc::new(VecModel::default()),
                 right_marks: Rc::new(VecModel::default()),
+                left_info: Rc::new(VecModel::default()),
+                right_info: Rc::new(VecModel::default()),
                 log_shown: Rc::new(VecModel::default()),
                 log_before: Rc::new(VecModel::default()),
                 log_tail: Rc::new(VecModel::default()),
@@ -768,8 +772,9 @@ impl Ui {
     }
 
     fn render(&self, view: &View) {
-        self.window.set_left(pane_data(&view.left));
-        self.window.set_right(pane_data(&view.right));
+        self.window.set_left(pane_data(&view.left, &self.left_info));
+        self.window
+            .set_right(pane_data(&view.right, &self.right_info));
         self.window
             .set_left_scroll_top(i32::try_from(view.left.scroll_top).unwrap_or(i32::MAX));
         self.window
@@ -1315,10 +1320,12 @@ fn top_of(top: i32) -> usize {
     usize::try_from(top).unwrap_or(0)
 }
 
-fn pane_data(pane: &PaneView) -> PaneData {
+fn pane_data(pane: &PaneView, info: &Rc<VecModel<SharedString>>) -> PaneData {
+    set_if_changed(info, pane.info.iter().map(SharedString::from).collect());
     PaneData {
         path: pane.path.as_str().into(),
-        info: pane.info.as_str().into(),
+        unwatched: pane.unwatched,
+        info: ModelRc::from(Rc::clone(info)),
         cursor: pane
             .cursor
             .and_then(|cursor| i32::try_from(cursor).ok())

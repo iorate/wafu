@@ -459,7 +459,6 @@ pub enum IoEvent {
     WatchFailed {
         side: Side,
         path: PathBuf,
-        error: IoError,
     },
     /// A file of the configuration changed, and they were all read again.
     /// The files are in the order they merge: the bases of each file before
@@ -718,8 +717,8 @@ impl App {
             .unwrap_or_else(|| status_line(self.active_pane()));
         View {
             title: self.title(),
-            left: PaneView::from_pane(&self.panes[0], self.active == Side::Left),
-            right: PaneView::from_pane(&self.panes[1], self.active == Side::Right),
+            left: self.pane_view(Side::Left),
+            right: self.pane_view(Side::Right),
             log: LogView {
                 lines: self.log.lines(),
                 scroll_top: self.log.scroll_top(),
@@ -750,6 +749,14 @@ impl App {
     #[cfg(test)]
     pub(crate) fn popup(&self) -> Option<&Popup> {
         self.popup.as_ref()
+    }
+
+    fn pane_view(&self, side: Side) -> PaneView {
+        PaneView::from_pane(
+            &self.panes[side.index()],
+            self.active == side,
+            self.config.filelist.info_uses_two_lines,
+        )
     }
 
     fn active_pane(&self) -> &Pane {
@@ -1000,8 +1007,10 @@ impl App {
             }
             IoEvent::Drives { request, letters } => self.drives(request, letters, effects),
             IoEvent::FreeSpaceRead { path, result } => self.free_space_read(&path, result),
-            IoEvent::WatchFailed { path, error, .. }
-            | IoEvent::ConfigWatchFailed { path, error } => {
+            IoEvent::WatchFailed { side, path } => {
+                self.panes[side.index()].set_watch_failed(Some(path));
+            }
+            IoEvent::ConfigWatchFailed { path, error } => {
                 self.log.push(
                     AppError::Watch {
                         path,

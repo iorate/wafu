@@ -106,6 +106,12 @@ pub(super) const FILELIST: &[Setting<FileListConfig>] = &[
         "How many characters of a name a narrow pane still shows before cutting off the other columns."
     ),
     setting!(
+        "info_uses_two_lines",
+        Bool,
+        info_uses_two_lines,
+        "The information under each pane's file list takes two lines: the numbers of directories and files shown and marked, then the sort order, hidden files, and the filter. When `false`, one line holds both."
+    ),
+    setting!(
         "max_history",
         Limit,
         max_history,
