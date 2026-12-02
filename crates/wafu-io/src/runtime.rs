@@ -1249,7 +1249,7 @@ mod tests {
         runtime.run(watch(&link));
 
         let event = events.recv_timeout(TIMEOUT).unwrap();
-        let IoEvent::WatchFailed { side, path, .. } = event else {
+        let IoEvent::WatchFailed { side, path } = event else {
             panic!("expected WatchFailed, got {event:?}");
         };
         assert_eq!(side, Side::Left);
@@ -1290,7 +1290,7 @@ mod tests {
         fs::rename(&temporary, &link).unwrap();
 
         let event = events.recv_timeout(TIMEOUT).unwrap();
-        let IoEvent::WatchFailed { side, path, .. } = event else {
+        let IoEvent::WatchFailed { side, path } = event else {
             panic!("expected WatchFailed, got {event:?}");
         };
         assert_eq!(side, Side::Left);
@@ -1839,7 +1839,7 @@ mod tests {
         runtime.run(watch(&missing));
 
         let event = events.recv_timeout(TIMEOUT).unwrap();
-        let IoEvent::WatchFailed { side, path, .. } = event else {
+        let IoEvent::WatchFailed { side, path } = event else {
             panic!("expected WatchFailed, got {event:?}");
         };
         assert_eq!(side, Side::Left);

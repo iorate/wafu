@@ -72,7 +72,9 @@ impl App {
             base: normalize(&target.base),
             ..target
         };
-        Self::cancel_loading(&mut self.panes[side.index()], effects);
+        let pane = &mut self.panes[side.index()];
+        Self::cancel_loading(pane, effects);
+        pane.set_watch_failed(None);
         // Watching before reading means a change during the read is not missed.
         effects.push(Effect::Watch {
             side,
@@ -123,7 +125,7 @@ impl App {
     // Watching again recovers from changes the watch does not follow, such as
     // a link replaced partway along the path.
     pub(super) fn reload(&mut self, side: Side, effects: &mut Vec<Effect>) {
-        let pane = &self.panes[side.index()];
+        let pane = &mut self.panes[side.index()];
         if !matches!(
             pane.loading(),
             Some(
@@ -921,13 +923,14 @@ impl App {
 
     // The watch moved to the target before the read; a pane that stays put
     // needs its own place watched again.
-    fn rewatch(side: Side, pane: &Pane, effects: &mut Vec<Effect>) {
+    fn rewatch(side: Side, pane: &mut Pane, effects: &mut Vec<Effect>) {
         let path = &pane.location().base;
         if !path.as_os_str().is_empty() {
             effects.push(Effect::Watch {
                 side,
                 path: path.clone(),
             });
+            pane.set_watch_failed(None);
         }
     }
 }

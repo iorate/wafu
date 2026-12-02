@@ -1318,7 +1318,9 @@ fn top_of(top: i32) -> usize {
 fn pane_data(pane: &PaneView) -> PaneData {
     PaneData {
         path: pane.path.as_str().into(),
-        info: pane.info.as_str().into(),
+        unwatched: pane.unwatched,
+        counts: pane.counts.as_str().into(),
+        state: pane.state.as_str().into(),
         cursor: pane
             .cursor
             .and_then(|cursor| i32::try_from(cursor).ok())

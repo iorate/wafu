@@ -714,8 +714,8 @@ fn space_marks_and_moves_down_and_the_info_line_counts_marks() {
     assert_eq!(harness.marks(Side::Left), ["d", "a"]);
     assert_eq!(harness.cursor_name(Side::Left), "b");
     assert_eq!(
-        harness.view().left.info,
-        "3 items | 2 marked (10 bytes) | sort: name | hidden: off"
+        harness.view().left.counts,
+        "1 dir 2 files | 1 dir 1 file marked (10 bytes)"
     );
     assert_eq!(
         harness.view().left.marks.as_ref(),
@@ -976,7 +976,7 @@ fn toggle_hidden_shows_hidden_entries_and_clears_marks() {
     assert_eq!(harness.names(Side::Left), ["..", ".b", "a"]);
     assert_eq!(harness.marks(Side::Left), Vec::<String>::new());
     assert_eq!(harness.cursor_name(Side::Left), "a");
-    assert!(harness.view().left.info.ends_with("hidden: on"));
+    assert_eq!(harness.view().left.state, "sort: name | hidden: on");
 }
 
 #[test]
@@ -999,8 +999,8 @@ fn filter_popup_applies_a_glob_and_shows_it_in_the_info_line() {
     assert_eq!(harness.popup(), None);
     assert_eq!(harness.names(Side::Left), ["..", "d.txt", "a.png"]);
     assert_eq!(
-        harness.view().left.info,
-        "2 items | 0 marked (0 bytes) | filter: *.png | sort: name | hidden: off"
+        harness.view().left.state,
+        "sort: name | hidden: off | filter: *.png"
     );
 }
 
@@ -1014,8 +1014,8 @@ fn info_line_shows_line_breaks_in_the_filter_as_symbols() {
     harness.press("Enter");
 
     assert_eq!(
-        harness.view().left.info,
-        "1 item | 0 marked (0 bytes) | filter: a\u{21B5}* | sort: name | hidden: off"
+        harness.view().left.state,
+        "sort: name | hidden: off | filter: a\u{21B5}*"
     );
 }
 
@@ -1697,19 +1697,77 @@ fn change_during_a_move_is_applied_after_it_finishes() {
 }
 
 #[test]
-fn watch_failure_is_logged() {
+fn a_failed_watch_of_the_location_shows_unwatched_without_a_log_line() {
     let mut harness = Harness::start("/home/user", "/tmp");
+    harness.load(Side::Left, vec![file("a")]);
 
     harness.send(Msg::Io(IoEvent::WatchFailed {
         side: Side::Left,
         path: PathBuf::from("/home/user"),
-        error: IoError::new("too many watches"),
     }));
 
-    assert_eq!(
-        harness.log(),
-        vec!["Cannot watch /home/user: too many watches"]
-    );
+    assert!(harness.view().left.unwatched);
+    assert!(!harness.view().right.unwatched);
+    assert_eq!(harness.log(), Vec::<String>::new());
+}
+
+#[test]
+fn a_failed_watch_of_another_place_does_not_show_unwatched() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.load(Side::Left, vec![file("a")]);
+
+    harness.send(Msg::Io(IoEvent::WatchFailed {
+        side: Side::Left,
+        path: PathBuf::from("/home/user/sub"),
+    }));
+
+    assert!(!harness.view().left.unwatched);
+}
+
+#[test]
+fn a_failed_watch_of_the_target_shows_once_the_pane_moves_there() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.load(Side::Left, vec![file("a")]);
+    harness.press("Backspace");
+
+    harness.send(Msg::Io(IoEvent::WatchFailed {
+        side: Side::Left,
+        path: PathBuf::from("/home"),
+    }));
+    harness.load(Side::Left, vec![dir("user")]);
+
+    assert!(harness.view().left.unwatched);
+}
+
+#[test]
+fn reload_forgets_a_failed_watch() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.load(Side::Left, vec![file("a")]);
+    harness.send(Msg::Io(IoEvent::WatchFailed {
+        side: Side::Left,
+        path: PathBuf::from("/home/user"),
+    }));
+
+    harness.press(",");
+
+    assert!(!harness.view().left.unwatched);
+}
+
+#[test]
+fn moving_forgets_a_failed_watch() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.load(Side::Left, vec![file("a")]);
+    harness.send(Msg::Io(IoEvent::WatchFailed {
+        side: Side::Left,
+        path: PathBuf::from("/home/user"),
+    }));
+    harness.press("Backspace");
+    harness.load(Side::Left, vec![dir("user")]);
+
+    harness.press("Enter");
+    harness.load(Side::Left, vec![file("a")]);
+
+    assert!(!harness.view().left.unwatched);
 }
 
 // Mouse
@@ -3501,8 +3559,8 @@ fn size_format_applies_to_the_rows_on_reload_and_not_to_the_marked_total() {
         harness
             .view()
             .left
-            .info
-            .contains("1 marked (1,234,567 bytes)")
+            .counts
+            .contains("1 file marked (1,234,567 bytes)")
     );
 
     harness.config("[filelist]\nsize_format = \"comma\"\n");

@@ -91,7 +91,12 @@ pub struct PaneView {
     /// The cursor row, present only for the active pane.
     pub cursor: Option<usize>,
     pub scroll_top: usize,
-    pub info: String,
+    /// Whether the watch of the location failed.
+    pub unwatched: bool,
+    /// The first line under the rows: how many entries are shown and marked.
+    pub counts: String,
+    /// The second line under the rows: how the entries are sorted and filtered.
+    pub state: String,
     pub active: bool,
 }
 
@@ -384,26 +389,15 @@ impl Style {
 impl PaneView {
     pub(crate) fn from_pane(pane: &Pane, active: bool) -> Self {
         let rows = pane.rows();
-        let (marked, bytes) = pane.marked_summary();
-        let bytes = byte_count(bytes);
-        let items = pane.listing().visible_len();
-        let unit = plural(items, "item", "items");
-        let filter = pane
-            .filter()
-            .map(|filter| format!(" | filter: {}", show_line_breaks(filter.to_string())))
-            .unwrap_or_default();
-        let descending = if pane.sort().descending { " desc" } else { "" };
-        let hidden = if pane.show_hidden() { "on" } else { "off" };
         Self {
             path: show_line_breaks(pane.location().to_string()),
             cursor: (active && pane.cursor() < rows.len()).then_some(pane.cursor()),
             rows,
             marks: pane.mark_flags(),
             scroll_top: pane.scroll_top(),
-            info: format!(
-                "{items} {unit} | {marked} marked ({bytes}){filter} | sort: {}{descending} | hidden: {hidden}",
-                pane.sort().key.name(),
-            ),
+            unwatched: pane.unwatched(),
+            counts: counts_line(pane),
+            state: state_line(pane),
             active,
         }
     }
@@ -479,6 +473,27 @@ impl RowKind {
     }
 }
 
+#[derive(Default)]
+struct Tally {
+    dirs: usize,
+    files: usize,
+    bytes: u64,
+}
+
+impl Tally {
+    fn of<'a>(entries: impl Iterator<Item = &'a Entry>) -> Self {
+        entries.fold(Self::default(), |mut tally, entry| {
+            if entry.kind.is_dir_like() {
+                tally.dirs += 1;
+            } else {
+                tally.files += 1;
+                tally.bytes += entry.size;
+            }
+            tally
+        })
+    }
+}
+
 pub(crate) type ExtensionColors = BTreeMap<String, ExtensionColor>;
 
 pub(crate) fn extension_colors(colors: &ColorsConfig) -> ExtensionColors {
@@ -530,6 +545,51 @@ fn size_and_modified(
     (size, modified)
 }
 
+fn counts_line(pane: &Pane) -> String {
+    let shown = Tally::of(pane.listing().visible_entries());
+    let line = format!(
+        "{} {} {} {}",
+        shown.dirs,
+        plural(shown.dirs, "dir", "dirs"),
+        shown.files,
+        plural(shown.files, "file", "files"),
+    );
+    let marked = Tally::of(pane.marked_entries());
+    let mut kinds = Vec::new();
+    if marked.dirs > 0 {
+        kinds.push(format!(
+            "{} {}",
+            marked.dirs,
+            plural(marked.dirs, "dir", "dirs")
+        ));
+    }
+    let mut size = String::new();
+    if marked.files > 0 {
+        kinds.push(format!(
+            "{} {}",
+            marked.files,
+            plural(marked.files, "file", "files")
+        ));
+        size = format!(" ({})", byte_count(marked.bytes));
+    }
+    if kinds.is_empty() {
+        return line;
+    }
+    format!("{line} | {} marked{size}", kinds.join(" "))
+}
+
+fn state_line(pane: &Pane) -> String {
+    let sort = pane.sort();
+    let descending = if sort.descending { " desc" } else { "" };
+    let hidden = if pane.show_hidden() { "on" } else { "off" };
+    let mut line = format!("sort: {}{descending} | hidden: {hidden}", sort.key.name());
+    if let Some(filter) = pane.filter() {
+        line.push_str(" | filter: ");
+        line.push_str(&show_line_breaks(filter.to_string()));
+    }
+    line
+}
+
 pub(crate) fn status_line(pane: &Pane) -> String {
     if let Some(entry) = pane.cursor_entry() {
         let name = entry.name.to_string_lossy().into_owned();
@@ -579,7 +639,7 @@ mod tests {
     use crate::config::Font;
     use crate::entry::{Directory, LocalDateTime, Permissions, Timestamp};
     use crate::filter::Filter;
-    use crate::listing::SortSpec;
+    use crate::listing::{SortKey, SortSpec};
     use crate::location::Location;
 
     const TIME: &str = "2026/01/02 03:04:05";
@@ -657,21 +717,112 @@ mod tests {
     }
 
     #[test]
-    fn info_shows_the_filter_a_descending_sort_and_hidden_files() {
+    fn counts_take_links_to_directories_as_dirs_and_everything_else_as_files() {
+        let entries = vec![
+            dir("d"),
+            link("to_dir", Some(TargetKind::Dir)),
+            file("f"),
+            link("broken", None),
+            special("fifo", SpecialKind::Fifo),
+        ];
+
+        assert_eq!(counts(entries, &[]), "2 dirs 3 files");
+    }
+
+    #[test]
+    fn counts_leave_out_the_entries_that_are_not_shown() {
+        let hidden = Entry {
+            hidden: true,
+            ..file(".h")
+        };
+
+        assert_eq!(counts(vec![dir("d"), hidden], &[".h"]), "1 dir 0 files");
+    }
+
+    #[test]
+    fn marks_are_singular_for_one_and_total_the_sizes_of_the_files_only() {
+        let entries = vec![
+            Entry {
+                size: 4096,
+                ..dir("d")
+            },
+            Entry {
+                size: 1,
+                ..file("f")
+            },
+        ];
+
+        assert_eq!(
+            counts(entries, &["d", "f"]),
+            "1 dir 1 file | 1 dir 1 file marked (1 byte)"
+        );
+    }
+
+    #[test]
+    fn marks_leave_out_a_kind_with_none_marked() {
+        let entries = vec![
+            dir("d"),
+            dir("e"),
+            Entry {
+                size: 10,
+                ..file("a")
+            },
+            Entry {
+                size: 5,
+                ..file("b")
+            },
+        ];
+
+        assert_eq!(
+            counts(entries, &["a", "b"]),
+            "2 dirs 2 files | 2 files marked (15 bytes)"
+        );
+    }
+
+    #[test]
+    fn marks_without_a_file_have_no_size() {
+        let entries = vec![dir("d"), link("to_dir", Some(TargetKind::Dir)), file("f")];
+
+        assert_eq!(
+            counts(entries, &["d", "to_dir"]),
+            "2 dirs 1 file | 2 dirs marked"
+        );
+    }
+
+    #[test]
+    fn marks_show_the_size_of_a_file_even_when_it_is_zero() {
+        assert_eq!(
+            counts(vec![link("broken", None)], &["broken"]),
+            "0 dirs 1 file | 1 file marked (0 bytes)"
+        );
+    }
+
+    #[test]
+    fn state_shows_the_sort_key_and_whether_hidden_entries_are_shown() {
         let mut pane = Pane::new(Location::new(PathBuf::from("/")));
-        pane.set_directory(directory(None, vec![file("a.txt"), file("b.png")]));
+        pane.set_directory(directory(None, vec![]));
+
+        assert_eq!(
+            PaneView::from_pane(&pane, true).state,
+            "sort: name | hidden: off"
+        );
+    }
+
+    #[test]
+    fn state_marks_a_descending_sort_and_ends_with_the_filter() {
+        let mut pane = Pane::new(Location::new(PathBuf::from("/")));
+        pane.set_directory(directory(None, vec![]));
         pane.set_filter(Filter::parse("*.txt").unwrap());
         pane.set_sort(SortSpec {
+            key: SortKey::Size,
             descending: true,
             ..SortSpec::default()
         });
         pane.set_show_hidden(true);
 
-        let view = PaneView::from_pane(&pane, true);
-
         assert_eq!(
-            view.info,
-            "1 item | 0 marked (0 bytes) | filter: *.txt | sort: name desc | hidden: on"
+            PaneView::from_pane(&pane, true).state,
+            "sort: size desc | hidden: on | filter: *.txt"
         );
     }
 
@@ -1023,6 +1174,13 @@ mod tests {
         let entry = link("in_archive", Some(TargetKind::File { executable: false }));
 
         assert_eq!(status(&entry), "in_archive | l????????? | 0 bytes");
+    }
+
+    fn counts(entries: Vec<Entry>, marked: &[&str]) -> String {
+        let mut pane = Pane::new(Location::new(PathBuf::from("/")));
+        pane.set_directory(directory(None, entries));
+        pane.add_marks(marked.iter().map(OsString::from));
+        PaneView::from_pane(&pane, true).counts
     }
 
     fn theme(theme: Theme, scheme: Option<ColorScheme>) -> Theme {

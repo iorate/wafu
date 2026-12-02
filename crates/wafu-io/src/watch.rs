@@ -35,17 +35,11 @@ impl Watcher {
         self.unwatch(side);
         // A file (an archive being shown) has no contents to watch; its
         // changes come through its directory.
-        let is_dir = match fs::metadata(&path) {
-            Ok(meta) => meta.is_dir(),
-            Err(error) => {
-                on_event(IoEvent::WatchFailed {
-                    side,
-                    path,
-                    error: IoError::new(error.to_string()),
-                });
-                return;
-            }
+        let Ok(meta) = fs::metadata(&path) else {
+            on_event(IoEvent::WatchFailed { side, path });
+            return;
         };
+        let is_dir = meta.is_dir();
         let (changes, receiver) = mpsc::channel::<Change>();
         let (followed, mut failure) = follow(&path, resolve_link(&path), is_dir, &changes);
         // The directory's own watch goes quiet when the directory is removed
@@ -65,11 +59,10 @@ impl Watcher {
             _ => None,
         };
         let report = Arc::clone(on_event);
-        let on_failure = move |path: &Path, error: notify::Error| {
+        let on_failure = move |path: &Path, _: notify::Error| {
             report(IoEvent::WatchFailed {
                 side,
                 path: path.to_path_buf(),
-                error: watch_error(&error),
             });
         };
         if let Some(error) = failure {

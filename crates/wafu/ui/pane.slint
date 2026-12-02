@@ -22,7 +22,9 @@ export struct Row {
 
 export struct PaneData {
     path: string,
-    info: string,
+    unwatched: bool,
+    counts: string,
+    state: string,
     cursor: int,
 }
 
@@ -33,6 +35,14 @@ export struct ColumnWidths {
     marker: length,
     size: length,
     modified: length,
+}
+
+component InfoText inherits Text {
+    font-family: Theme.info-font-family;
+    font-size: Theme.info-font-size;
+    color: Theme.colors.fg;
+    overflow: elide;
+    vertical-alignment: center;
 }
 
 component Cell inherits Text {
@@ -204,6 +214,9 @@ export component PaneWidget {
             padding-left: 4px;
             padding-right: 4px;
             height: Theme.path-row-height;
+            // The marker sits right after the path, and the path gives way
+            // before it does.
+            alignment: start;
 
             Text {
                 text: data.path;
@@ -212,6 +225,16 @@ export component PaneWidget {
                 color: Theme.colors.fg;
                 overflow: elide;
                 vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            if data.unwatched: Text {
+                text: " (unwatched)";
+                font-family: Theme.path-font-family;
+                font-size: Theme.path-font-size;
+                color: Theme.colors.fg;
+                vertical-alignment: center;
+                min-width: self.preferred-width;
             }
         }
 
@@ -357,18 +380,18 @@ export component PaneWidget {
             background: Palette.border;
         }
 
-        HorizontalLayout {
+        VerticalLayout {
             padding-left: 4px;
             padding-right: 4px;
-            height: Theme.info-row-height;
 
-            Text {
-                text: data.info;
-                font-family: Theme.info-font-family;
-                font-size: Theme.info-font-size;
-                color: Theme.colors.fg;
-                overflow: elide;
-                vertical-alignment: center;
+            InfoText {
+                height: Theme.info-row-height;
+                text: data.counts;
+            }
+
+            InfoText {
+                height: Theme.info-row-height;
+                text: data.state;
             }
         }
     }
