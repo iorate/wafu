@@ -1319,6 +1319,9 @@ fn pane_data(pane: &PaneView) -> PaneData {
     PaneData {
         path: pane.path.as_str().into(),
         info: pane.info.as_str().into(),
+        show_hidden: pane.show_hidden,
+        filtered: pane.filtered,
+        watch_failed: pane.watch_failed,
         cursor: pane
             .cursor
             .and_then(|cursor| i32::try_from(cursor).ok())

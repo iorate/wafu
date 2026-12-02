@@ -17,11 +17,14 @@ pub struct Listing {
 
 /// The sort settings of a pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct SortSpec {
     pub key: SortKey,
     pub descending: bool,
     pub dirs_first: bool,
     pub ignore_case: bool,
+    /// Compares runs of digits in names by their value.
+    pub natural_order: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +34,6 @@ pub enum SortKey {
     Extension,
     Size,
     Time,
-    Natural,
 }
 
 impl Listing {
@@ -107,7 +109,6 @@ impl SortKey {
             Self::Extension => "extension",
             Self::Size => "size",
             Self::Time => "time",
-            Self::Natural => "natural",
         }
     }
 
@@ -119,7 +120,6 @@ impl SortKey {
             Self::Extension,
             Self::Size,
             Self::Time,
-            Self::Natural,
         ]
         .into_iter()
         .find(|key| key.name() == name)
@@ -133,6 +133,7 @@ impl Default for SortSpec {
             descending: false,
             dirs_first: true,
             ignore_case: true,
+            natural_order: false,
         }
     }
 }
@@ -161,10 +162,10 @@ impl Keys {
 }
 
 // The root locale keeps the order the same on every machine. Numeric ordering
-// is what makes "natural" sort compare digit runs by value.
+// is what makes natural order compare digit runs by value.
 fn collator(sort: SortSpec) -> CollatorBorrowed<'static> {
     let mut prefs = CollatorPreferences::default();
-    prefs.numeric_ordering = Some(if sort.key == SortKey::Natural {
+    prefs.numeric_ordering = Some(if sort.natural_order {
         CollationNumericOrdering::True
     } else {
         CollationNumericOrdering::False
@@ -201,7 +202,7 @@ fn compare(
     }
     let order = match sort.key {
         SortKey::None => return reverse_if(index_a.cmp(&index_b), sort.descending),
-        SortKey::Name | SortKey::Natural => compare_names((a, keys_a), (b, keys_b)),
+        SortKey::Name => compare_names((a, keys_a), (b, keys_b)),
         SortKey::Extension => keys_a.extension.cmp(&keys_b.extension),
         SortKey::Size => sort_size(a).cmp(&sort_size(b)),
         SortKey::Time => a.modified.map(|t| t.at).cmp(&b.modified.map(|t| t.at)),
@@ -329,9 +330,9 @@ mod tests {
     }
 
     #[test]
-    fn natural_sort_compares_digit_runs_by_value() {
+    fn natural_order_compares_digit_runs_by_value() {
         let sort = SortSpec {
-            key: SortKey::Natural,
+            natural_order: true,
             ..SortSpec::default()
         };
         let listing = listing(
@@ -346,6 +347,18 @@ mod tests {
         );
 
         assert_eq!(names(&listing), ["a1", "a02", "a2", "a10", "b"]);
+    }
+
+    #[test]
+    fn natural_order_also_breaks_ties_of_other_keys() {
+        let sort = SortSpec {
+            key: SortKey::Size,
+            natural_order: true,
+            ..SortSpec::default()
+        };
+        let listing = listing(&[file("a10", 1), file("a2", 1)], sort);
+
+        assert_eq!(names(&listing), ["a2", "a10"]);
     }
 
     #[test]

@@ -35,17 +35,11 @@ impl Watcher {
         self.unwatch(side);
         // A file (an archive being shown) has no contents to watch; its
         // changes come through its directory.
-        let is_dir = match fs::metadata(&path) {
-            Ok(meta) => meta.is_dir(),
-            Err(error) => {
-                on_event(IoEvent::WatchFailed {
-                    side,
-                    path,
-                    error: IoError::new(error.to_string()),
-                });
-                return;
-            }
+        let Ok(meta) = fs::metadata(&path) else {
+            on_event(IoEvent::WatchFailed { side, path });
+            return;
         };
+        let is_dir = meta.is_dir();
         let (changes, receiver) = mpsc::channel::<Change>();
         let (followed, mut failure) = follow(&path, resolve_link(&path), is_dir, &changes);
         // The directory's own watch goes quiet when the directory is removed
@@ -65,15 +59,14 @@ impl Watcher {
             _ => None,
         };
         let report = Arc::clone(on_event);
-        let on_failure = move |path: &Path, error: notify::Error| {
+        let on_failure = move |path: &Path| {
             report(IoEvent::WatchFailed {
                 side,
                 path: path.to_path_buf(),
-                error: watch_error(&error),
             });
         };
-        if let Some(error) = failure {
-            on_failure(&path, error);
+        if failure.is_some() {
+            on_failure(&path);
         }
         let watches = Watches {
             _entry: entry,
@@ -109,14 +102,12 @@ impl Group {
         watches: Watches,
         changes: Receiver<Change>,
         mut on_burst: impl FnMut(&Path) + Send + 'static,
-        on_failure: impl Fn(&Path, notify::Error) + Send + 'static,
+        on_failure: impl Fn(&Path) + Send + 'static,
     ) -> Self {
         let watches = Arc::new(Mutex::new(watches));
         let weak = Arc::downgrade(&watches);
         spawn_debouncer(changes, move |renamed| {
-            if !refollow(&weak, &path, renamed, |error| {
-                on_failure(&path, error);
-            }) {
+            if !refollow(&weak, &path, renamed, || on_failure(&path)) {
                 return false;
             }
             on_burst(&path);
@@ -400,7 +391,7 @@ fn refollow(
     group: &Weak<Mutex<Watches>>,
     path: &Path,
     renamed: bool,
-    on_failure: impl FnOnce(notify::Error),
+    on_failure: impl FnOnce(),
 ) -> bool {
     let resolution = resolve_link(path);
     let changes = {
@@ -420,8 +411,8 @@ fn refollow(
     };
     // The replaced watches are dropped after the lock is released.
     let _replaced = mem::replace(&mut lock(&group).followed, followed);
-    if let Some(error) = failure {
-        on_failure(error);
+    if failure.is_some() {
+        on_failure();
     }
     true
 }

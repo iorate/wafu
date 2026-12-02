@@ -35,6 +35,7 @@ pub struct Pane {
     loading: Option<InFlight>,
     // A change was reported while a read was in flight; read again when it finishes.
     reload_pending: bool,
+    watch_failed: Option<PathBuf>,
     history: History,
     // The last place visited on each drive, by letter. Not saved.
     drive_memory: HashMap<char, PathBuf>,
@@ -143,6 +144,7 @@ impl Pane {
             pending_cursor: None,
             loading: None,
             reload_pending: false,
+            watch_failed: None,
             history: History::new(),
             drive_memory: HashMap::new(),
             archive_passwords: Passwords::default(),
@@ -250,19 +252,6 @@ impl Pane {
         self.listing
             .visible_entries()
             .filter(|entry| self.is_marked(&entry.name))
-    }
-
-    /// The number of marked entries and their total size, excluding directories.
-    #[must_use]
-    pub fn marked_summary(&self) -> (usize, u64) {
-        self.marked_entries().fold((0, 0), |(count, size), entry| {
-            let own = if entry.kind.is_dir_like() {
-                0
-            } else {
-                entry.size
-            };
-            (count + 1, size + own)
-        })
     }
 
     /// The cursor row as an entry of a location: the entry under the cursor
@@ -675,6 +664,18 @@ impl Pane {
         self.reload_pending = pending;
     }
 
+    // Compared with the location because the watch moves to a target before
+    // the pane does, when its listing arrives.
+    pub(crate) fn watch_failed(&self) -> bool {
+        self.watch_failed
+            .as_ref()
+            .is_some_and(|path| *path == self.location.base)
+    }
+
+    pub(crate) fn set_watch_failed(&mut self, path: Option<PathBuf>) {
+        self.watch_failed = path;
+    }
+
     fn search_from(
         &mut self,
         start: usize,
@@ -890,7 +891,6 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::entry::TargetKind;
     use crate::location::ArchiveFormat;
 
     #[test]
@@ -1012,28 +1012,6 @@ mod tests {
 
         let targets = pane.targets().unwrap();
         assert_eq!(names(targets.entries.iter().collect()), ["c"]);
-    }
-
-    #[test]
-    fn marked_summary_leaves_out_the_sizes_of_directories_and_links_to_them() {
-        let mut pane = Pane::new(Location::new(PathBuf::from("/")));
-        pane.set_directory(directory(vec![
-            sized(file("a"), 10),
-            sized(file("b"), 5),
-            sized(dir("d"), 4096),
-            sized(
-                Entry {
-                    kind: EntryKind::Symlink {
-                        target: Some(TargetKind::Dir),
-                    },
-                    ..file("l")
-                },
-                100,
-            ),
-        ]));
-        pane.invert_marks(true);
-
-        assert_eq!(pane.marked_summary(), (4, 15));
     }
 
     #[test]

@@ -456,10 +456,11 @@ pub enum IoEvent {
         path: PathBuf,
         result: Result<FreeSpace, IoError>,
     },
+    /// A watch of the pane's place, or of a link along it, failed. `path` is
+    /// the one given to `Effect::Watch`.
     WatchFailed {
         side: Side,
         path: PathBuf,
-        error: IoError,
     },
     /// A file of the configuration changed, and they were all read again.
     /// The files are in the order they merge: the bases of each file before
@@ -1000,8 +1001,10 @@ impl App {
             }
             IoEvent::Drives { request, letters } => self.drives(request, letters, effects),
             IoEvent::FreeSpaceRead { path, result } => self.free_space_read(&path, result),
-            IoEvent::WatchFailed { path, error, .. }
-            | IoEvent::ConfigWatchFailed { path, error } => {
+            IoEvent::WatchFailed { side, path } => {
+                self.panes[side.index()].set_watch_failed(Some(path));
+            }
+            IoEvent::ConfigWatchFailed { path, error } => {
                 self.log.push(
                     AppError::Watch {
                         path,

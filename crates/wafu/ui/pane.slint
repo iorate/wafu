@@ -23,6 +23,9 @@ export struct Row {
 export struct PaneData {
     path: string,
     info: string,
+    show-hidden: bool,
+    filtered: bool,
+    watch-failed: bool,
     cursor: int,
 }
 
@@ -33,6 +36,28 @@ export struct ColumnWidths {
     marker: length,
     size: length,
     modified: length,
+}
+
+component IconSlot {
+    in property <string> commands;
+    in property <bool> shown: true;
+    in property <length> size;
+
+    width: self.size * 1.5;
+
+    if root.shown: Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.commands;
+        stroke: Theme.colors.fg;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
 }
 
 component Cell inherits Text {
@@ -212,6 +237,13 @@ export component PaneWidget {
                 color: Theme.colors.fg;
                 overflow: elide;
                 vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            // A circular arrow, struck through.
+            if data.watch-failed: IconSlot {
+                size: Theme.path-font-size;
+                commands: "M 16.95 7.05 A 7 7 0 1 1 10.78 5.11 M 7.32 3.11 L 10.78 5.11 L 8.21 8.17 M 4 4 L 20 20";
             }
         }
 
@@ -369,6 +401,23 @@ export component PaneWidget {
                 color: Theme.colors.fg;
                 overflow: elide;
                 vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            // The slots take their space even when empty, so that each icon
+            // always appears at the same place.
+            // An open eye.
+            IconSlot {
+                shown: data.show-hidden;
+                size: Theme.info-font-size;
+                commands: "M 2 12 Q 12 2 22 12 Q 12 22 2 12 Z M 15 12 A 3 3 0 1 1 9 12 A 3 3 0 1 1 15 12 Z";
+            }
+
+            // A funnel.
+            IconSlot {
+                shown: data.filtered;
+                size: Theme.info-font-size;
+                commands: "M 4 5 L 20 5 L 13.5 12.5 L 13.5 20.5 L 10.5 18 L 10.5 12.5 Z";
             }
         }
     }

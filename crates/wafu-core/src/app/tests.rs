@@ -715,7 +715,7 @@ fn space_marks_and_moves_down_and_the_info_line_counts_marks() {
     assert_eq!(harness.cursor_name(Side::Left), "b");
     assert_eq!(
         harness.view().left.info,
-        "3 items | 2 marked (10 bytes) | sort: name | hidden: off"
+        "1 directory 2 files | 1 directory 1 file marked (10 bytes)"
     );
     assert_eq!(
         harness.view().left.marks.as_ref(),
@@ -976,11 +976,11 @@ fn toggle_hidden_shows_hidden_entries_and_clears_marks() {
     assert_eq!(harness.names(Side::Left), ["..", ".b", "a"]);
     assert_eq!(harness.marks(Side::Left), Vec::<String>::new());
     assert_eq!(harness.cursor_name(Side::Left), "a");
-    assert!(harness.view().left.info.ends_with("hidden: on"));
+    assert!(harness.view().left.show_hidden);
 }
 
 #[test]
-fn filter_popup_applies_a_glob_and_shows_it_in_the_info_line() {
+fn filter_popup_applies_a_glob_and_flags_the_pane() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(Side::Left, vec![dir("d.txt"), file("a.png"), file("b.txt")]);
 
@@ -998,25 +998,7 @@ fn filter_popup_applies_a_glob_and_shows_it_in_the_info_line() {
 
     assert_eq!(harness.popup(), None);
     assert_eq!(harness.names(Side::Left), ["..", "d.txt", "a.png"]);
-    assert_eq!(
-        harness.view().left.info,
-        "2 items | 0 marked (0 bytes) | filter: *.png | sort: name | hidden: off"
-    );
-}
-
-#[test]
-fn info_line_shows_line_breaks_in_the_filter_as_symbols() {
-    let mut harness = Harness::start("/home/user", "/tmp");
-    harness.load(Side::Left, vec![file("a\rb")]);
-    harness.press(":");
-    harness.edit("a\r*");
-
-    harness.press("Enter");
-
-    assert_eq!(
-        harness.view().left.info,
-        "1 item | 0 marked (0 bytes) | filter: a\u{21B5}* | sort: name | hidden: off"
-    );
+    assert!(harness.view().left.filtered);
 }
 
 #[test]
@@ -1101,7 +1083,7 @@ fn sort_popup_shows_the_draft_and_letters_confirm_immediately() {
     assert_eq!(items.len(), 10);
     assert_eq!(items[1].label, "Name *");
     assert_eq!(items[2].label, "Extension");
-    assert_eq!(items[6].kind, ItemKind::Separator);
+    assert_eq!(items[5].kind, ItemKind::Separator);
     assert_eq!(popup.cursor, Some(1));
 
     harness.press("E");
@@ -1122,7 +1104,7 @@ fn sort_popup_toggles_stay_open_until_enter_on_the_current_key() {
     harness.press("S");
     harness.press("D");
     assert!(harness.popup().is_some());
-    assert_eq!(harness.popup_items()[7].kind, ItemKind::Check(true));
+    assert_eq!(harness.popup_items()[6].kind, ItemKind::Check(true));
     assert_eq!(harness.view().popup.unwrap().cursor, Some(1));
     assert_eq!(harness.names(Side::Left), ["..", "a", "b"]);
 
@@ -1697,19 +1679,54 @@ fn change_during_a_move_is_applied_after_it_finishes() {
 }
 
 #[test]
-fn watch_failure_is_logged() {
+fn a_failed_watch_of_the_place_shown_flags_the_pane_without_a_log_line() {
     let mut harness = Harness::start("/home/user", "/tmp");
 
-    harness.send(Msg::Io(IoEvent::WatchFailed {
-        side: Side::Left,
-        path: PathBuf::from("/home/user"),
-        error: IoError::new("too many watches"),
-    }));
+    watch_failed(&mut harness, Side::Left, "/home/user");
 
-    assert_eq!(
-        harness.log(),
-        vec!["Cannot watch /home/user: too many watches"]
-    );
+    let view = harness.view();
+    assert!(view.left.watch_failed);
+    assert!(!view.right.watch_failed);
+    assert_eq!(harness.log(), Vec::<String>::new());
+}
+
+#[test]
+fn a_failed_watch_of_a_place_being_moved_to_flags_the_pane_once_it_is_there() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.load(Side::Left, vec![dir("docs")]);
+    harness.press("Down");
+    harness.press("Enter");
+
+    watch_failed(&mut harness, Side::Left, "/home/user/docs");
+    assert!(!harness.view().left.watch_failed);
+
+    harness.load(Side::Left, vec![]);
+    assert!(harness.view().left.watch_failed);
+}
+
+#[test]
+fn moving_forgets_a_failed_watch() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.load(Side::Left, vec![dir("docs")]);
+    watch_failed(&mut harness, Side::Left, "/home/user");
+    harness.press("Down");
+    harness.press("Enter");
+    harness.load(Side::Left, vec![]);
+
+    harness.press("Backspace");
+    harness.load(Side::Left, vec![dir("docs")]);
+
+    assert!(!harness.view().left.watch_failed);
+}
+
+#[test]
+fn reload_forgets_a_failed_watch() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    watch_failed(&mut harness, Side::Left, "/home/user");
+
+    harness.press(",");
+
+    assert!(!harness.view().left.watch_failed);
 }
 
 // Mouse
@@ -1881,10 +1898,10 @@ fn a_popup_row_click_moves_the_cursor_only() {
     let mut harness = Harness::start("/home/user", "/tmp");
 
     harness.press("S");
-    harness.popup_click(8);
+    harness.popup_click(7);
 
-    assert_eq!(harness.view().popup.unwrap().cursor, Some(8));
-    assert_eq!(harness.popup_items()[8].kind, ItemKind::Check(true));
+    assert_eq!(harness.view().popup.unwrap().cursor, Some(7));
+    assert_eq!(harness.popup_items()[7].kind, ItemKind::Check(true));
 }
 
 #[test]
@@ -1892,9 +1909,9 @@ fn a_popup_row_double_click_runs_the_row() {
     let mut harness = Harness::start("/home/user", "/tmp");
 
     harness.press("S");
-    harness.popup_double_click(8);
-    assert_eq!(harness.view().popup.unwrap().cursor, Some(8));
-    assert_eq!(harness.popup_items()[8].kind, ItemKind::Check(false));
+    harness.popup_double_click(7);
+    assert_eq!(harness.view().popup.unwrap().cursor, Some(7));
+    assert_eq!(harness.popup_items()[7].kind, ItemKind::Check(false));
 
     harness.popup_double_click(2);
     assert_eq!(harness.popup(), None);
@@ -3502,7 +3519,7 @@ fn size_format_applies_to_the_rows_on_reload_and_not_to_the_marked_total() {
             .view()
             .left
             .info
-            .contains("1 marked (1,234,567 bytes)")
+            .contains("1 file marked (1,234,567 bytes)")
     );
 
     harness.config("[filelist]\nsize_format = \"comma\"\n");
@@ -3673,13 +3690,15 @@ fn start_prefers_the_saved_display_state_and_falls_back_to_the_defaults() {
             descending: Some(true),
             dirs_first: Some(false),
             ignore_case: Some(false),
+            natural_order: Some(true),
             show_hidden: Some(true),
             history: vec![PathBuf::from("/a"), PathBuf::from("/b")],
             history_pos: Some(0),
             ..PaneState::default()
         },
         right: PaneState {
-            sort: Some("no such key".to_owned()),
+            // A key that no longer exists.
+            sort: Some("natural".to_owned()),
             ..PaneState::default()
         },
         compare: CompareState::default(),
@@ -3707,6 +3726,7 @@ fn start_prefers_the_saved_display_state_and_falls_back_to_the_defaults() {
             descending: true,
             dirs_first: false,
             ignore_case: false,
+            natural_order: true,
         }
     );
     assert!(left.show_hidden());
@@ -4158,6 +4178,7 @@ fn quit_saves_the_state() {
             descending: Some(false),
             dirs_first: Some(true),
             ignore_case: Some(true),
+            natural_order: Some(false),
             show_hidden: Some(false),
             history: vec![PathBuf::from("/home/user")],
             history_pos: Some(0),
@@ -4168,6 +4189,7 @@ fn quit_saves_the_state() {
             descending: Some(false),
             dirs_first: Some(true),
             ignore_case: Some(true),
+            natural_order: Some(false),
             show_hidden: Some(false),
             history: vec![PathBuf::from("/tmp")],
             history_pos: Some(0),
@@ -4751,4 +4773,11 @@ fn saved_history(places: &[&str]) -> StateFile {
         },
         ..StateFile::default()
     }
+}
+
+fn watch_failed(harness: &mut Harness, side: Side, path: &str) {
+    harness.send(Msg::Io(IoEvent::WatchFailed {
+        side,
+        path: PathBuf::from(path),
+    }));
 }
