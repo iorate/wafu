@@ -93,10 +93,9 @@ pub struct PaneView {
     pub scroll_top: usize,
     /// Whether the watch of the location failed.
     pub unwatched: bool,
-    /// The first line under the rows: how many entries are shown and marked.
-    pub counts: String,
-    /// The second line under the rows: how the entries are sorted and filtered.
-    pub state: String,
+    /// The lines under the rows: how many entries are shown and marked, then
+    /// how they are sorted and filtered, in one line or two.
+    pub info: Vec<String>,
     pub active: bool,
 }
 
@@ -387,8 +386,9 @@ impl Style {
 }
 
 impl PaneView {
-    pub(crate) fn from_pane(pane: &Pane, active: bool) -> Self {
+    pub(crate) fn from_pane(pane: &Pane, active: bool, info_uses_two_lines: bool) -> Self {
         let rows = pane.rows();
+        let (counts, state) = (counts_line(pane), state_line(pane));
         Self {
             path: show_line_breaks(pane.location().to_string()),
             cursor: (active && pane.cursor() < rows.len()).then_some(pane.cursor()),
@@ -396,8 +396,11 @@ impl PaneView {
             marks: pane.mark_flags(),
             scroll_top: pane.scroll_top(),
             unwatched: pane.unwatched(),
-            counts: counts_line(pane),
-            state: state_line(pane),
+            info: if info_uses_two_lines {
+                vec![counts, state]
+            } else {
+                vec![format!("{counts} | {state}")]
+            },
             active,
         }
     }
@@ -803,7 +806,7 @@ mod tests {
         pane.set_directory(directory(None, vec![]));
 
         assert_eq!(
-            PaneView::from_pane(&pane, true).state,
+            PaneView::from_pane(&pane, true, true).info[1],
             "sort: name | hidden: off"
         );
     }
@@ -821,7 +824,7 @@ mod tests {
         pane.set_show_hidden(true);
 
         assert_eq!(
-            PaneView::from_pane(&pane, true).state,
+            PaneView::from_pane(&pane, true, true).info[1],
             "sort: size desc | hidden: on | filter: *.txt"
         );
     }
@@ -831,7 +834,7 @@ mod tests {
         let mut pane = Pane::new(Location::new(PathBuf::from("/")));
         pane.set_directory(directory(None, vec![]));
 
-        assert_eq!(PaneView::from_pane(&pane, true).cursor, None);
+        assert_eq!(PaneView::from_pane(&pane, true, false).cursor, None);
     }
 
     #[test]
@@ -1180,7 +1183,7 @@ mod tests {
         let mut pane = Pane::new(Location::new(PathBuf::from("/")));
         pane.set_directory(directory(None, entries));
         pane.add_marks(marked.iter().map(OsString::from));
-        PaneView::from_pane(&pane, true).counts
+        PaneView::from_pane(&pane, true, true).info.swap_remove(0)
     }
 
     fn theme(theme: Theme, scheme: Option<ColorScheme>) -> Theme {

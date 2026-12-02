@@ -23,8 +23,7 @@ export struct Row {
 export struct PaneData {
     path: string,
     unwatched: bool,
-    counts: string,
-    state: string,
+    info: [string],
     cursor: int,
 }
 
@@ -384,14 +383,9 @@ export component PaneWidget {
             padding-left: 4px;
             padding-right: 4px;
 
-            InfoText {
+            for line in data.info: InfoText {
                 height: Theme.info-row-height;
-                text: data.counts;
-            }
-
-            InfoText {
-                height: Theme.info-row-height;
-                text: data.state;
+                text: line;
             }
         }
     }

@@ -80,6 +80,7 @@ pub struct FileListConfig {
     pub extension_chars: usize,
     /// Characters the name column keeps in a narrow pane.
     pub min_name_chars: usize,
+    pub info_uses_two_lines: bool,
     /// How many places each pane's history keeps.
     pub max_history: usize,
     pub save_history: bool,
@@ -391,6 +392,7 @@ impl Config {
                 time_format: TimeFormat::default(),
                 extension_chars: 4,
                 min_name_chars: 8,
+                info_uses_two_lines: false,
                 max_history: 100,
                 save_history: false,
                 max_find_matches: 10_000,

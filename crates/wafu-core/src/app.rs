@@ -717,8 +717,8 @@ impl App {
             .unwrap_or_else(|| status_line(self.active_pane()));
         View {
             title: self.title(),
-            left: PaneView::from_pane(&self.panes[0], self.active == Side::Left),
-            right: PaneView::from_pane(&self.panes[1], self.active == Side::Right),
+            left: self.pane_view(Side::Left),
+            right: self.pane_view(Side::Right),
             log: LogView {
                 lines: self.log.lines(),
                 scroll_top: self.log.scroll_top(),
@@ -749,6 +749,14 @@ impl App {
     #[cfg(test)]
     pub(crate) fn popup(&self) -> Option<&Popup> {
         self.popup.as_ref()
+    }
+
+    fn pane_view(&self, side: Side) -> PaneView {
+        PaneView::from_pane(
+            &self.panes[side.index()],
+            self.active == side,
+            self.config.filelist.info_uses_two_lines,
+        )
     }
 
     fn active_pane(&self) -> &Pane {
