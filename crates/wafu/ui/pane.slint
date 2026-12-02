@@ -41,7 +41,8 @@ export struct ColumnWidths {
 component IconSlot {
     in property <string> commands;
     in property <bool> shown: true;
-    in property <length> size;
+    in property <length> font-size;
+    property <length> size: self.font-size * 1.25;
 
     width: self.size * 1.5;
 
@@ -54,7 +55,7 @@ component IconSlot {
         viewbox-height: 24;
         commands: root.commands;
         stroke: Theme.colors.fg;
-        stroke-width: 1.5px;
+        stroke-width: 1px;
         stroke-line-cap: round;
         stroke-line-join: round;
     }
@@ -240,10 +241,10 @@ export component PaneWidget {
                 horizontal-stretch: 1;
             }
 
-            // A circular arrow, struck through.
+            // Two arrows going round, struck through.
             if data.watch-failed: IconSlot {
-                size: Theme.path-font-size;
-                commands: "M 16.95 7.05 A 7 7 0 1 1 10.78 5.11 M 7.32 3.11 L 10.78 5.11 L 8.21 8.17 M 4 4 L 20 20";
+                font-size: Theme.path-font-size;
+                commands: "M 4.95 9.43 A 7.5 7.5 0 0 1 19.05 9.43 M 19.26 5.44 L 19.05 9.43 L 15.22 8.26 M 19.05 14.57 A 7.5 7.5 0 0 1 4.95 14.57 M 4.74 18.56 L 4.95 14.57 L 8.78 15.74 M 3.5 3.5 L 20.5 20.5";
             }
         }
 
@@ -409,14 +410,14 @@ export component PaneWidget {
             // An open eye.
             IconSlot {
                 shown: data.show-hidden;
-                size: Theme.info-font-size;
+                font-size: Theme.info-font-size;
                 commands: "M 2 12 Q 12 2 22 12 Q 12 22 2 12 Z M 15 12 A 3 3 0 1 1 9 12 A 3 3 0 1 1 15 12 Z";
             }
 
             // A funnel.
             IconSlot {
                 shown: data.filtered;
-                size: Theme.info-font-size;
+                font-size: Theme.info-font-size;
                 commands: "M 4 5 L 20 5 L 13.5 12.5 L 13.5 20.5 L 10.5 18 L 10.5 12.5 Z";
             }
         }
