@@ -1080,11 +1080,11 @@ fn sort_popup_shows_the_draft_and_letters_confirm_immediately() {
     assert_eq!(popup.title, "Sort");
     assert_eq!(popup.fields, Vec::new());
     let items = harness.popup_items();
-    assert_eq!(items.len(), 10);
-    assert_eq!(items[1].label, "Name *");
-    assert_eq!(items[2].label, "Extension");
-    assert_eq!(items[5].kind, ItemKind::Separator);
-    assert_eq!(popup.cursor, Some(1));
+    assert_eq!(items.len(), 9);
+    assert_eq!(items[0].label, "Name *");
+    assert_eq!(items[1].label, "Extension");
+    assert_eq!(items[4].kind, ItemKind::Separator);
+    assert_eq!(popup.cursor, Some(0));
 
     harness.press("E");
 
@@ -1094,6 +1094,7 @@ fn sort_popup_shows_the_draft_and_letters_confirm_immediately() {
         SortKey::Extension
     );
     assert_eq!(harness.names(Side::Left), ["..", "b.txt", "a.zip"]);
+    assert!(harness.view().left.custom_sort);
 }
 
 #[test]
@@ -1104,8 +1105,8 @@ fn sort_popup_toggles_stay_open_until_enter_on_the_current_key() {
     harness.press("S");
     harness.press("D");
     assert!(harness.popup().is_some());
-    assert_eq!(harness.popup_items()[6].kind, ItemKind::Check(true));
-    assert_eq!(harness.view().popup.unwrap().cursor, Some(1));
+    assert_eq!(harness.popup_items()[5].kind, ItemKind::Check(true));
+    assert_eq!(harness.view().popup.unwrap().cursor, Some(0));
     assert_eq!(harness.names(Side::Left), ["..", "a", "b"]);
 
     harness.press("Enter");
@@ -1898,10 +1899,10 @@ fn a_popup_row_click_moves_the_cursor_only() {
     let mut harness = Harness::start("/home/user", "/tmp");
 
     harness.press("S");
-    harness.popup_click(7);
+    harness.popup_click(6);
 
-    assert_eq!(harness.view().popup.unwrap().cursor, Some(7));
-    assert_eq!(harness.popup_items()[7].kind, ItemKind::Check(true));
+    assert_eq!(harness.view().popup.unwrap().cursor, Some(6));
+    assert_eq!(harness.popup_items()[6].kind, ItemKind::Check(true));
 }
 
 #[test]
@@ -1909,11 +1910,11 @@ fn a_popup_row_double_click_runs_the_row() {
     let mut harness = Harness::start("/home/user", "/tmp");
 
     harness.press("S");
-    harness.popup_double_click(7);
-    assert_eq!(harness.view().popup.unwrap().cursor, Some(7));
-    assert_eq!(harness.popup_items()[7].kind, ItemKind::Check(false));
+    harness.popup_double_click(6);
+    assert_eq!(harness.view().popup.unwrap().cursor, Some(6));
+    assert_eq!(harness.popup_items()[6].kind, ItemKind::Check(false));
 
-    harness.popup_double_click(2);
+    harness.popup_double_click(1);
     assert_eq!(harness.popup(), None);
     let sort = harness.app().pane(Side::Left).sort();
     assert_eq!(sort.key, SortKey::Extension);

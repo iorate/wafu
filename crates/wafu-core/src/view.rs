@@ -8,7 +8,7 @@ use crate::config::{
     monospace_family,
 };
 use crate::entry::{Entry, EntryKind, SpecialKind, TargetKind};
-use crate::listing::SortKey;
+use crate::listing::{SortKey, SortSpec};
 use crate::operation::plural;
 use crate::pane::Pane;
 use crate::preview::ImageData;
@@ -93,11 +93,12 @@ pub struct PaneView {
     /// The cursor row, present only for the active pane.
     pub cursor: Option<usize>,
     pub scroll_top: usize,
-    /// The counts of the visible and the marked entries, and the sort unless
-    /// it is by name ascending.
+    /// The counts of the visible and the marked entries.
     pub info: String,
     pub show_hidden: bool,
     pub filtered: bool,
+    /// Whether the sort is other than by name ascending, whatever its flags.
+    pub custom_sort: bool,
     /// Whether watching the place shown failed.
     pub watch_failed: bool,
     pub active: bool,
@@ -401,6 +402,7 @@ impl PaneView {
             info: info(pane),
             show_hidden: pane.show_hidden(),
             filtered: pane.filter().is_some(),
+            custom_sort: custom_sort(pane.sort()),
             watch_failed: pane.watch_failed(),
             active,
         }
@@ -548,16 +550,11 @@ fn info(pane: &Pane) -> String {
         };
         parts.push(format!("{} marked{size}", kinds(marked_dirs, marked_files)));
     }
-    let sort = pane.sort();
-    if sort.key != SortKey::Name || sort.descending {
-        let arrow = match (sort.key, sort.descending) {
-            (SortKey::None, _) => "",
-            (_, false) => " \u{2191}",
-            (_, true) => " \u{2193}",
-        };
-        parts.push(format!("sort: {}{arrow}", sort.key.name()));
-    }
     parts.join(" | ")
+}
+
+fn custom_sort(sort: SortSpec) -> bool {
+    sort.key != SortKey::Name || sort.descending
 }
 
 // The same split the sort and the filter make.
@@ -634,7 +631,6 @@ mod tests {
     use crate::config::Font;
     use crate::entry::{Directory, LocalDateTime, Permissions, Timestamp};
     use crate::filter::Filter;
-    use crate::listing::SortSpec;
     use crate::location::Location;
 
     const TIME: &str = "2026/01/02 03:04:05";
@@ -776,48 +772,33 @@ mod tests {
     }
 
     #[test]
-    fn info_shows_the_sort_unless_it_is_by_name_ascending() {
-        let sorted = |key, descending| {
-            let mut pane = listed(vec![file("a")]);
-            pane.set_sort(SortSpec {
-                key,
-                descending,
-                ..SortSpec::default()
-            });
-            info(&pane)
-        };
-
-        assert_eq!(sorted(SortKey::Name, false), "1 file");
-        assert_eq!(sorted(SortKey::Name, true), "1 file | sort: name \u{2193}");
-        assert_eq!(sorted(SortKey::Size, false), "1 file | sort: size \u{2191}");
-        assert_eq!(sorted(SortKey::None, false), "1 file | sort: none");
-        assert_eq!(sorted(SortKey::None, true), "1 file | sort: none");
+    fn info_without_entries_is_empty() {
+        assert_eq!(info(&listed(vec![])), "");
     }
 
     #[test]
-    fn info_shows_no_flag_of_the_sort() {
-        let mut pane = listed(vec![file("a")]);
-        pane.set_sort(SortSpec {
+    fn sort_is_custom_unless_it_is_by_name_ascending() {
+        let custom = |key, descending| {
+            custom_sort(SortSpec {
+                key,
+                descending,
+                ..SortSpec::default()
+            })
+        };
+
+        assert!(!custom(SortKey::Name, false));
+        assert!(custom(SortKey::Name, true));
+        assert!(custom(SortKey::Size, false));
+    }
+
+    #[test]
+    fn flags_alone_do_not_make_the_sort_custom() {
+        assert!(!custom_sort(SortSpec {
             dirs_first: false,
             ignore_case: false,
             natural_order: true,
             ..SortSpec::default()
-        });
-
-        assert_eq!(info(&pane), "1 file");
-    }
-
-    #[test]
-    fn info_without_entries_has_only_the_sort_if_any() {
-        let mut pane = listed(vec![]);
-        assert_eq!(info(&pane), "");
-
-        pane.set_sort(SortSpec {
-            key: SortKey::Time,
-            descending: true,
-            ..SortSpec::default()
-        });
-        assert_eq!(info(&pane), "sort: time \u{2193}");
+        }));
     }
 
     #[test]

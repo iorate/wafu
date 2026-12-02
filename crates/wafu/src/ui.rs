@@ -1321,6 +1321,7 @@ fn pane_data(pane: &PaneView) -> PaneData {
         info: pane.info.as_str().into(),
         show_hidden: pane.show_hidden,
         filtered: pane.filtered,
+        custom_sort: pane.custom_sort,
         watch_failed: pane.watch_failed,
         cursor: pane
             .cursor

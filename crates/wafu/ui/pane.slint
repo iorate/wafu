@@ -25,6 +25,7 @@ export struct PaneData {
     info: string,
     show-hidden: bool,
     filtered: bool,
+    custom-sort: bool,
     watch-failed: bool,
     cursor: int,
 }
@@ -407,18 +408,25 @@ export component PaneWidget {
 
             // The slots take their space even when empty, so that each icon
             // always appears at the same place.
-            // An open eye.
-            IconSlot {
-                shown: data.show-hidden;
-                font-size: Theme.info-font-size;
-                commands: "M 2 12 Q 12 2 22 12 Q 12 22 2 12 Z M 15 12 A 3 3 0 1 1 9 12 A 3 3 0 1 1 15 12 Z";
-            }
-
             // A funnel.
             IconSlot {
                 shown: data.filtered;
                 font-size: Theme.info-font-size;
                 commands: "M 4 5 L 20 5 L 13.5 12.5 L 13.5 20.5 L 10.5 18 L 10.5 12.5 Z";
+            }
+
+            // Lines of decreasing length beside a downward arrow.
+            IconSlot {
+                shown: data.custom-sort;
+                font-size: Theme.info-font-size;
+                commands: "M 3.5 6.5 L 12.5 6.5 M 3.5 12 L 10 12 M 3.5 17.5 L 7.5 17.5 M 17.5 5 L 17.5 19 M 14 15.5 L 17.5 19 L 21 15.5";
+            }
+
+            // An open eye.
+            IconSlot {
+                shown: data.show-hidden;
+                font-size: Theme.info-font-size;
+                commands: "M 2 12 Q 12 2 22 12 Q 12 22 2 12 Z M 15 12 A 3 3 0 1 1 9 12 A 3 3 0 1 1 15 12 Z";
             }
         }
     }

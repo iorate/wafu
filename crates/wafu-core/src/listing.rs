@@ -29,7 +29,6 @@ pub struct SortSpec {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortKey {
-    None,
     Name,
     Extension,
     Size,
@@ -67,9 +66,7 @@ impl Listing {
             .map(|(index, entry)| (index, Keys::new(&collator, entry, sort.key)))
             .collect();
         let entries = &self.entries;
-        items.sort_by(|(a, ka), (b, kb)| {
-            compare(sort, (*a, &entries[*a], ka), (*b, &entries[*b], kb))
-        });
+        items.sort_by(|(a, ka), (b, kb)| compare(sort, (&entries[*a], ka), (&entries[*b], kb)));
         self.visible = items.into_iter().map(|(index, _)| index).collect();
     }
 
@@ -104,7 +101,6 @@ impl SortKey {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
-            Self::None => "none",
             Self::Name => "name",
             Self::Extension => "extension",
             Self::Size => "size",
@@ -114,15 +110,9 @@ impl SortKey {
 
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        [
-            Self::None,
-            Self::Name,
-            Self::Extension,
-            Self::Size,
-            Self::Time,
-        ]
-        .into_iter()
-        .find(|key| key.name() == name)
+        [Self::Name, Self::Extension, Self::Size, Self::Time]
+            .into_iter()
+            .find(|key| key.name() == name)
     }
 }
 
@@ -152,12 +142,10 @@ impl Keys {
         } else {
             Vec::new()
         };
-        let name = if key == SortKey::None {
-            Vec::new()
-        } else {
-            sort_key(collator, &entry.name.to_string_lossy())
-        };
-        Self { name, extension }
+        Self {
+            name: sort_key(collator, &entry.name.to_string_lossy()),
+            extension,
+        }
     }
 }
 
@@ -189,11 +177,7 @@ fn sort_key(collator: &CollatorBorrowed<'_>, text: &str) -> Vec<u8> {
     }
 }
 
-fn compare(
-    sort: SortSpec,
-    (index_a, a, keys_a): (usize, &Entry, &Keys),
-    (index_b, b, keys_b): (usize, &Entry, &Keys),
-) -> Ordering {
+fn compare(sort: SortSpec, (a, keys_a): (&Entry, &Keys), (b, keys_b): (&Entry, &Keys)) -> Ordering {
     if sort.dirs_first {
         let order = b.kind.is_dir_like().cmp(&a.kind.is_dir_like());
         if order != Ordering::Equal {
@@ -201,7 +185,6 @@ fn compare(
         }
     }
     let order = match sort.key {
-        SortKey::None => return reverse_if(index_a.cmp(&index_b), sort.descending),
         SortKey::Name => compare_names((a, keys_a), (b, keys_b)),
         SortKey::Extension => keys_a.extension.cmp(&keys_b.extension),
         SortKey::Size => sort_size(a).cmp(&sort_size(b)),
@@ -442,30 +425,6 @@ mod tests {
         );
 
         assert_eq!(names(&listing), ["unknown", "old", "new"]);
-    }
-
-    #[test]
-    fn none_sort_keeps_read_order() {
-        let sort = SortSpec {
-            key: SortKey::None,
-            ..SortSpec::default()
-        };
-        let listing = listing(&[file("c", 0), dir("z"), file("a", 0), dir("y")], sort);
-
-        assert_eq!(names(&listing), ["z", "y", "c", "a"]);
-    }
-
-    #[test]
-    fn none_sort_descending_reverses_read_order() {
-        let sort = SortSpec {
-            key: SortKey::None,
-            descending: true,
-            dirs_first: false,
-            ..SortSpec::default()
-        };
-        let listing = listing(&[file("c", 0), file("a", 0), file("b", 0)], sort);
-
-        assert_eq!(names(&listing), ["b", "a", "c"]);
     }
 
     fn listing(entries: &[Entry], sort: SortSpec) -> Listing {

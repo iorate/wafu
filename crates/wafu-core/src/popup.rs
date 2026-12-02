@@ -22,9 +22,8 @@ use crate::scroll::{self, LineRows};
 use crate::text::nfc;
 use crate::view::{InputField, ItemKind, PopupItem, PopupLine, PopupLines};
 
-const SORT_ROWS: [(SortRow, &str, Option<char>); 10] = [
-    (SortRow::Key(SortKey::None), "None", Some('N')),
-    (SortRow::Key(SortKey::Name), "Name", Some('F')),
+const SORT_ROWS: [(SortRow, &str, Option<char>); 9] = [
+    (SortRow::Key(SortKey::Name), "Name", Some('N')),
     (SortRow::Key(SortKey::Extension), "Extension", Some('E')),
     (SortRow::Key(SortKey::Size), "Size", Some('S')),
     (SortRow::Key(SortKey::Time), "Time", Some('T')),
@@ -161,7 +160,7 @@ impl Popup {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SortPopup {
     pub draft: SortSpec,
-    /// Row in [`SortPopup::items`]: the sort keys, a separator, then the three toggles.
+    /// Row in [`SortPopup::items`]: the sort keys, a separator, then the toggles.
     pub cursor: usize,
 }
 
@@ -1617,7 +1616,7 @@ mod tests {
             ..SortSpec::default()
         });
 
-        assert_eq!(popup.cursor, 3);
+        assert_eq!(popup.cursor, 2);
         let items = popup.items();
         let rows: Vec<(&str, &str, ItemKind)> = items
             .iter()
@@ -1626,8 +1625,7 @@ mod tests {
         assert_eq!(
             rows,
             [
-                ("None", "N", ItemKind::Choice),
-                ("Name", "F", ItemKind::Choice),
+                ("Name", "N", ItemKind::Choice),
                 ("Extension", "E", ItemKind::Choice),
                 ("Size *", "S", ItemKind::Choice),
                 ("Time", "T", ItemKind::Choice),
@@ -1669,7 +1667,7 @@ mod tests {
     #[test]
     fn sort_popup_enter_on_a_toggle_confirms_the_draft_without_flipping_it() {
         let mut popup = SortPopup::new(SortSpec::default());
-        popup.cursor = 6;
+        popup.cursor = 5;
 
         assert_eq!(menu_input(&mut popup, key("Space"), PAGE), Response::Stay);
         let toggled = SortSpec {
@@ -1844,12 +1842,12 @@ mod tests {
     fn menu_input_passes_a_separator_in_the_direction_of_a_page_move() {
         let mut popup = SortPopup::new(SortSpec::default());
 
-        popup.cursor = 2;
+        popup.cursor = 1;
         menu_input(&mut popup, key("PageDown"), PAGE);
-        assert_eq!(popup.cursor, 6);
-        popup.cursor = 8;
+        assert_eq!(popup.cursor, 5);
+        popup.cursor = 7;
         menu_input(&mut popup, key("PageUp"), PAGE);
-        assert_eq!(popup.cursor, 4);
+        assert_eq!(popup.cursor, 3);
     }
 
     #[test]
