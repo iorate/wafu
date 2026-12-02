@@ -552,8 +552,8 @@ fn info(pane: &Pane) -> String {
     if sort.key != SortKey::Name || sort.descending {
         let arrow = match (sort.key, sort.descending) {
             (SortKey::None, _) => "",
-            (_, false) => "\u{2191}",
-            (_, true) => "\u{2193}",
+            (_, false) => " \u{2191}",
+            (_, true) => " \u{2193}",
         };
         parts.push(format!("sort: {}{arrow}", sort.key.name()));
     }
@@ -788,8 +788,8 @@ mod tests {
         };
 
         assert_eq!(sorted(SortKey::Name, false), "1 file");
-        assert_eq!(sorted(SortKey::Name, true), "1 file | sort: name\u{2193}");
-        assert_eq!(sorted(SortKey::Size, false), "1 file | sort: size\u{2191}");
+        assert_eq!(sorted(SortKey::Name, true), "1 file | sort: name \u{2193}");
+        assert_eq!(sorted(SortKey::Size, false), "1 file | sort: size \u{2191}");
         assert_eq!(sorted(SortKey::None, false), "1 file | sort: none");
         assert_eq!(sorted(SortKey::None, true), "1 file | sort: none");
     }
@@ -817,7 +817,7 @@ mod tests {
             descending: true,
             ..SortSpec::default()
         });
-        assert_eq!(info(&pane), "sort: time\u{2193}");
+        assert_eq!(info(&pane), "sort: time \u{2193}");
     }
 
     #[test]
