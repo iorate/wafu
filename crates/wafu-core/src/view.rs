@@ -162,8 +162,8 @@ pub struct PopupView {
     pub items: Option<Vec<PopupItem>>,
     /// The selected item, if the popup has a list.
     pub cursor: Option<usize>,
-    /// A list in place of `items` that only shows its items, each wrapped to
-    /// as many rows as it takes.
+    /// A list that only shows its items, each wrapped to as many rows as it
+    /// takes. It sits above `items` when the popup has both.
     pub lines: Option<PopupLines>,
     /// The first visible row of the list.
     pub scroll_top: usize,
@@ -217,6 +217,9 @@ pub struct PopupLines {
     pub count: usize,
     /// The furthest the top can go, as in [`LogView`].
     pub end: usize,
+    /// How many rows the list takes when it shrinks to its items, at most
+    /// the area; `None` when it takes the whole area whatever its items.
+    pub fit_rows: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

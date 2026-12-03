@@ -1375,6 +1375,11 @@ fn popup_data(popup: Option<&PopupView>) -> PopupData {
             line_top: line_scroll(popup, |lines| lines.scroll_top),
             line_count: line_scroll(popup, |lines| lines.count),
             line_end: line_scroll(popup, |lines| lines.end),
+            line_fit_rows: popup
+                .lines
+                .as_ref()
+                .and_then(|lines| lines.fit_rows)
+                .map_or(-1, |rows| i32::try_from(rows).unwrap_or(i32::MAX)),
             progress: popup.progress,
             generation: i32::try_from(popup.generation).unwrap_or(i32::MAX),
         },
@@ -1391,6 +1396,7 @@ fn popup_data(popup: Option<&PopupView>) -> PopupData {
             line_top: 0,
             line_count: 0,
             line_end: 0,
+            line_fit_rows: -1,
             progress: false,
             generation: 0,
         },

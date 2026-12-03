@@ -119,9 +119,9 @@ impl App {
             if key.alt
                 && !key.ctrl
                 && !key.shift
-                && let Some(Popup::Rename(popup)) = &mut self.popup
+                && let Some((lines, count)) = self.popup.as_mut().and_then(Popup::line_scroll)
             {
-                popup.scroll_key(key.base, self.popup_rows);
+                lines.scroll_key(key.base, count, self.popup_line_rows);
             }
             return;
         }
@@ -182,8 +182,8 @@ impl App {
                 return;
             }
             MouseInput::PopupScrollTo { top } => {
-                if let Some(Popup::Rename(popup)) = &mut self.popup {
-                    popup.scroll_to(top, self.popup_rows);
+                if let Some((lines, count)) = self.popup.as_mut().and_then(Popup::line_scroll) {
+                    lines.scroll_to(top, count, self.popup_line_rows);
                 }
                 return;
             }
@@ -211,15 +211,15 @@ impl App {
     }
 
     pub(super) fn set_popup_line_rows(&mut self, area: Option<usize>, lines: &[(usize, usize)]) {
-        let Some(Popup::Rename(popup)) = &mut self.popup else {
+        let Some((scroll, count)) = self.popup.as_mut().and_then(Popup::line_scroll) else {
             return;
         };
         if let Some(area) = area {
-            self.popup_rows = area.max(1);
+            self.popup_line_rows = area.max(1);
         }
         // Only after both are in: a pull-back against a new area and the rows
         // of the old width goes too far, and nothing moves the top forward again.
-        popup.set_line_rows(lines, self.popup_rows);
+        scroll.set_rows(lines, count, self.popup_line_rows);
     }
 
     // The pane's listing was read again, so a name in the way may have come
@@ -426,7 +426,8 @@ impl App {
             },
             Popup::Choice(popup) => PopupView {
                 title: popup.title().to_owned(),
-                message: Some(popup.message.clone()),
+                message: popup.message.clone(),
+                lines: popup.lines(self.popup_line_rows),
                 items: Some(popup.items()),
                 cursor: Some(popup.cursor),
                 ..PopupView::default()
@@ -442,7 +443,7 @@ impl App {
                 title: popup.title().to_owned(),
                 fields: popup.fields.clone(),
                 note: Some(popup.note()),
-                lines: Some(popup.lines(self.popup_rows)),
+                lines: Some(popup.lines(self.popup_line_rows)),
                 ..PopupView::default()
             },
         };
@@ -473,8 +474,8 @@ impl App {
         let Some(popup) = &mut self.popup else {
             return;
         };
-        if let Popup::Rename(popup) = popup {
-            popup.scroll_by(i64::from(rows), self.popup_rows);
+        if let Some((lines, count)) = popup.line_scroll() {
+            lines.scroll_by(i64::from(rows), count, self.popup_line_rows);
             return;
         }
         let top = i64::try_from(self.popup_top).unwrap_or(i64::MAX) + i64::from(rows);

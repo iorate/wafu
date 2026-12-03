@@ -14,7 +14,6 @@ use crate::history::History;
 use crate::key::{Key, KeyBase, NamedKey};
 use crate::listing::{SortKey, SortSpec};
 use crate::location::{ArchiveFormat, Location, Passwords};
-use crate::operation::Subject;
 use crate::pane::HistoryMove;
 use crate::path::resolve_input;
 use crate::preview::ENCODINGS;
@@ -155,6 +154,29 @@ impl Popup {
             Self::Input(_) | Self::Search(_) | Self::Rename(_) => 0,
         }
     }
+
+    // The second value is how many items the list has.
+    pub(crate) fn line_scroll(&mut self) -> Option<(&mut LineScroll, usize)> {
+        match self {
+            Self::Rename(popup) => {
+                let count = popup.count();
+                Some((&mut popup.lines, count))
+            }
+            Self::Choice(ChoicePopup {
+                kind: ChoiceKind::DeleteConfirm { names, .. },
+                lines,
+                ..
+            }) => Some((lines, names.len())),
+            Self::Sort(_)
+            | Self::Compare(_)
+            | Self::Input(_)
+            | Self::Search(_)
+            | Self::Palette(_)
+            | Self::List(_)
+            | Self::Choice(_)
+            | Self::Conflict(_) => None,
+        }
+    }
 }
 
 /// Edits a copy of the sort settings; nothing is applied until confirmed.
@@ -282,8 +304,9 @@ pub struct PalettePopup {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChoicePopup {
     pub kind: ChoiceKind,
-    pub message: String,
+    pub message: Option<String>,
     pub cursor: usize,
+    lines: LineScroll,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -384,9 +407,8 @@ pub struct RenamePopup {
     siblings: bool,
     pub fields: Vec<InputField>,
     pub plan: RenamePlan,
-    // Counted among the items the list shows, not among the targets.
-    top: usize,
-    rows: LineRows,
+    // Its top is counted among the items the list shows, not among the targets.
+    lines: LineScroll,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -621,12 +643,11 @@ impl ChoicePopup {
     /// Asks before deleting; the first answer deletes.
     #[must_use]
     pub fn delete_confirm(dir: PathBuf, names: Vec<OsString>) -> Self {
-        let shown: Vec<_> = names.iter().map(|name| name.to_string_lossy()).collect();
-        let message = Subject::all(shown.as_slice()).to_string();
         Self {
             kind: ChoiceKind::DeleteConfirm { dir, names },
-            message,
+            message: None,
             cursor: 1,
+            lines: LineScroll::default(),
         }
     }
 
@@ -644,8 +665,9 @@ impl ChoicePopup {
             kind: ChoiceKind::QuitDuringOperation {
                 resume: resume.map(Box::new),
             },
-            message: message.to_owned(),
+            message: Some(message.to_owned()),
             cursor: 1,
+            lines: LineScroll::default(),
         }
     }
 
@@ -674,6 +696,29 @@ impl ChoicePopup {
                 kind: ItemKind::Choice,
             }))
             .collect()
+    }
+
+    /// The names to delete, one item each, to lay out or measure with the
+    /// top at the list's scroll position. The list takes no more rows than
+    /// its items do.
+    #[must_use]
+    pub fn lines(&self, area: usize) -> Option<PopupLines> {
+        let ChoiceKind::DeleteConfirm { names, .. } = &self.kind else {
+            return None;
+        };
+        let count = names.len();
+        let lines = self.lines.lines(count, area, |range| {
+            range
+                .map(|index| PopupLine {
+                    index,
+                    text: names[index].to_string_lossy().into_owned(),
+                })
+                .collect()
+        });
+        Some(PopupLines {
+            fit_rows: Some(self.lines.fit_rows(count, area)),
+            ..lines
+        })
     }
 }
 
@@ -983,8 +1028,7 @@ impl RenamePopup {
                 names: Vec::new(),
                 error: None,
             },
-            top: 0,
-            rows: LineRows::default(),
+            lines: LineScroll::default(),
         };
         popup.replan(listing, os);
         popup
@@ -1017,57 +1061,19 @@ impl RenamePopup {
                 break;
             }
             if before != after {
-                self.rows.forget(index);
+                self.lines.rows.forget(index);
             }
             index += 1;
         }
         // Past the last item nothing is shown or measured, so nothing would
         // bring the top back.
-        self.top = self.top.min(self.count().saturating_sub(1));
+        self.lines.top = self.lines.top.min(self.count().saturating_sub(1));
     }
 
     pub fn set_text(&mut self, field: usize, text: String) {
         if let Some(field) = self.fields.get_mut(field) {
             field.text = text;
         }
-    }
-
-    /// Takes how many rows items take, by index, as the UI measured them.
-    pub fn set_line_rows(&mut self, lines: &[(usize, usize)], area: usize) {
-        let count = self.count();
-        for &(index, rows) in lines {
-            if index < count {
-                self.rows.set(index, rows);
-            }
-        }
-        self.top = scroll::pull_back(self.top, count, area, |index| self.rows.get(index));
-    }
-
-    /// Scrolls by a number of items; positive moves towards the end.
-    pub fn scroll_by(&mut self, delta: i64, area: usize) {
-        self.top = scroll::move_by(self.top, delta, self.count(), area, |index| {
-            self.rows.get(index)
-        });
-    }
-
-    /// Puts `top` at the top of the list, or the end if it lies beyond.
-    pub fn scroll_to(&mut self, top: usize, area: usize) {
-        self.top = top.min(self.end(area));
-    }
-
-    /// Scrolls for an arrow, page, Home, or End key; other keys do nothing.
-    pub fn scroll_key(&mut self, key: KeyBase, area: usize) {
-        let count = self.count();
-        let rows = |index| self.rows.get(index);
-        self.top = match key {
-            KeyBase::Named(NamedKey::Up) => scroll::move_by(self.top, -1, count, area, rows),
-            KeyBase::Named(NamedKey::Down) => scroll::move_by(self.top, 1, count, area, rows),
-            KeyBase::Named(NamedKey::PageUp) => scroll::page_up(self.top, area, rows),
-            KeyBase::Named(NamedKey::PageDown) => scroll::page_down(self.top, count, area, rows),
-            KeyBase::Named(NamedKey::Home) => 0,
-            KeyBase::Named(NamedKey::End) => scroll::end(count, area, rows),
-            _ => self.top,
-        };
     }
 
     #[must_use]
@@ -1108,9 +1114,7 @@ impl RenamePopup {
     /// targets whose name changes, in display order.
     #[must_use]
     pub fn lines(&self, area: usize) -> PopupLines {
-        let count = self.count();
-        let ranges = scroll::ranges(self.top, count, area);
-        let lines = |range: Range<usize>| {
+        self.lines.lines(self.count(), area, |range| {
             renamed(&self.plan.names)
                 .enumerate()
                 .skip(range.start)
@@ -1123,23 +1127,11 @@ impl RenamePopup {
                     ),
                 })
                 .collect()
-        };
-        PopupLines {
-            shown: lines(ranges.shown),
-            before: lines(ranges.before),
-            tail: lines(ranges.tail),
-            scroll_top: self.top,
-            count,
-            end: self.end(area),
-        }
+        })
     }
 
     fn count(&self) -> usize {
         renamed(&self.plan.names).count()
-    }
-
-    fn end(&self, area: usize) -> usize {
-        scroll::end(self.count(), area, |index| self.rows.get(index))
     }
 }
 
@@ -1488,6 +1480,77 @@ impl Menu for PalettePopup {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LineScroll {
+    top: usize,
+    rows: LineRows,
+}
+
+impl LineScroll {
+    pub(crate) fn set_rows(&mut self, lines: &[(usize, usize)], count: usize, area: usize) {
+        for &(index, rows) in lines {
+            if index < count {
+                self.rows.set(index, rows);
+            }
+        }
+        self.top = scroll::pull_back(self.top, count, area, |index| self.rows.get(index));
+    }
+
+    // Positive moves towards the end.
+    pub(crate) fn scroll_by(&mut self, delta: i64, count: usize, area: usize) {
+        self.top = scroll::move_by(self.top, delta, count, area, |index| self.rows.get(index));
+    }
+
+    pub(crate) fn scroll_to(&mut self, top: usize, count: usize, area: usize) {
+        self.top = top.min(self.end(count, area));
+    }
+
+    // Other keys than the arrows, the page keys, Home, and End do nothing.
+    pub(crate) fn scroll_key(&mut self, key: KeyBase, count: usize, area: usize) {
+        let rows = |index| self.rows.get(index);
+        self.top = match key {
+            KeyBase::Named(NamedKey::Up) => scroll::move_by(self.top, -1, count, area, rows),
+            KeyBase::Named(NamedKey::Down) => scroll::move_by(self.top, 1, count, area, rows),
+            KeyBase::Named(NamedKey::PageUp) => scroll::page_up(self.top, area, rows),
+            KeyBase::Named(NamedKey::PageDown) => scroll::page_down(self.top, count, area, rows),
+            KeyBase::Named(NamedKey::Home) => 0,
+            KeyBase::Named(NamedKey::End) => scroll::end(count, area, rows),
+            _ => self.top,
+        };
+    }
+
+    pub(crate) fn lines(
+        &self,
+        count: usize,
+        area: usize,
+        lines: impl Fn(Range<usize>) -> Vec<PopupLine>,
+    ) -> PopupLines {
+        let ranges = scroll::ranges(self.top, count, area);
+        PopupLines {
+            shown: lines(ranges.shown),
+            before: lines(ranges.before),
+            tail: lines(ranges.tail),
+            scroll_top: self.top,
+            count,
+            end: self.end(count, area),
+            fit_rows: None,
+        }
+    }
+
+    // Every item takes a row at least, so the items past the first `area`
+    // cannot change the result.
+    pub(crate) fn fit_rows(&self, count: usize, area: usize) -> usize {
+        (0..count.min(area))
+            .map(|index| self.rows.get(index).unwrap_or(1))
+            .sum::<usize>()
+            .min(area)
+    }
+
+    fn end(&self, count: usize, area: usize) -> usize {
+        scroll::end(count, area, |index| self.rows.get(index))
+    }
+}
+
 pub(crate) fn menu_input<M: Menu>(
     menu: &mut M,
     input: MenuInput,
@@ -1761,13 +1824,19 @@ mod tests {
     }
 
     #[test]
-    fn delete_confirm_names_a_single_entry_and_lists_several() {
-        let one = ChoicePopup::delete_confirm(PathBuf::from("/d"), vec!["a".into()]);
-        let two = ChoicePopup::delete_confirm(PathBuf::from("/d"), vec!["a".into(), "b".into()]);
+    fn delete_confirm_lists_every_name_and_shrinks_the_list_to_their_rows() {
+        let names = vec!["a".into(), "b".into()];
+        let mut popup = ChoicePopup::delete_confirm(PathBuf::from("/d"), names);
 
-        assert_eq!(one.message, "a");
-        assert_eq!(two.message, "2 items (a, b)");
-        assert_eq!(one.cursor, 1);
+        let lines = popup.lines(5).unwrap();
+        let texts: Vec<&str> = lines.shown.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, ["a", "b"]);
+        assert_eq!(lines.fit_rows, Some(2));
+
+        popup.lines.set_rows(&[(1, 2)], 2, 5);
+        assert_eq!(popup.lines(5).unwrap().fit_rows, Some(3));
+        popup.lines.set_rows(&[(0, 4)], 2, 5);
+        assert_eq!(popup.lines(5).unwrap().fit_rows, Some(5));
     }
 
     #[test]
