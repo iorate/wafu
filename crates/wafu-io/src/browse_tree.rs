@@ -11,7 +11,7 @@ use windows::Win32::UI::Shell::{
     GPFIDL_DEFAULT, ILFree, SHBrowseForFolderW, SHGetKnownFolderIDList, SHGetPathFromIDListEx,
     SHParseDisplayName,
 };
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SendMessageW};
+use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
 use windows::core::{HSTRING, PWSTR, w};
 
 use crate::com::ComScope;
@@ -105,15 +105,8 @@ fn path_of(pidl: *const ITEMIDLIST) -> Option<PathBuf> {
 unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, lparam: LPARAM, initial: LPARAM) -> i32 {
     match msg {
         BFFM_INITIALIZED => {
-            // SAFETY: `hwnd` is the dialog, and the path outlives it; a
-            // message left when the dialog closes is dropped with it.
-            unsafe {
-                SendMessageW(hwnd, BFFM_SETSELECTIONW, Some(WPARAM(1)), Some(initial));
-                // With the new dialog style, the first selection is made but
-                // not scrolled into view; selecting it again once the dialog
-                // is up scrolls to it.
-                let _ = PostMessageW(Some(hwnd), BFFM_SETSELECTIONW, WPARAM(1), initial);
-            }
+            // SAFETY: `hwnd` is the dialog, and the path outlives it.
+            unsafe { SendMessageW(hwnd, BFFM_SETSELECTIONW, Some(WPARAM(1)), Some(initial)) };
         }
         BFFM_SELCHANGED => {
             // The dialog leaves OK enabled on an item without a path, such
