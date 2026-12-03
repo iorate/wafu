@@ -792,7 +792,7 @@ fn copy_inside_an_archive_extracts_the_marked_entries_to_the_other_side() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Copied 1 of 2 items (b.txt) from a.zip:/ to {}",
+            "Copied b.txt from a.zip:/ to {}",
             shown_place(RIGHT)
         ))
     );
@@ -2222,7 +2222,7 @@ fn a_temporary_extraction_of_several_marked_entries_is_logged_with_their_number(
 
     assert_eq!(
         harness.log().last().map(String::as_str),
-        Some("Cannot start $view on 2 items (docs, b.txt) in a.zip:/: 2 entries were skipped")
+        Some("Cannot start $view on docs, b.txt in a.zip:/: 2 entries were skipped")
     );
 }
 

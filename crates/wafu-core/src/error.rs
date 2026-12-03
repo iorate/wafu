@@ -61,7 +61,7 @@ pub enum AppError {
     IntoArchive { command: Command },
     #[error(
         "Cannot compress {} from {} to {}: {reason}",
-        Subject::all(names.as_slice()),
+        Subject(names.as_slice()),
         dir.display(),
         path.display()
     )]
@@ -134,7 +134,7 @@ pub enum AppError {
     },
     #[error(
         "Cannot {action}: {} in {place} {}",
-        Subject::all(names.as_slice()),
+        Subject(names.as_slice()),
         problem.predicate(names.len())
     )]
     BadTargets {
@@ -203,8 +203,12 @@ pub(crate) enum TargetProblem {
 impl TargetProblem {
     fn predicate(self, count: usize) -> &'static str {
         match (self, count) {
-            (Self::Ending, 1) => "ends with a dot or a space, which Windows does not allow",
-            (Self::Ending, _) => "end with a dot or a space, which Windows does not allow",
+            (Self::Ending, 1) => {
+                "has a name that ends with a dot or a space, which Windows does not allow"
+            }
+            (Self::Ending, _) => {
+                "have names that end with a dot or a space, which Windows does not allow"
+            }
             (Self::Link, 1) => "is a link, which cannot be put on the clipboard",
             (Self::Link, _) => "are links, which cannot be put on the clipboard",
             (Self::LinkDragged, 1) => "is a link, which cannot be dragged to another application",

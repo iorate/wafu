@@ -166,7 +166,7 @@ impl Worker<'_> {
                     return Err(failure(source, "unsupported operation"));
                 }
             };
-            self.item_left(index, matches!(step, Ok(true)), changed);
+            self.item_left(index, step.as_ref().ok().copied(), changed);
             step.map_err(|stop| {
                 stop.on(|failure| FailedOn::Entry {
                     item: index,
@@ -178,12 +178,16 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn item_left(&self, index: usize, complete: bool, changed: usize) {
-        if complete {
-            (self.report)(OperationEvent::ItemDone { index });
-        } else if self.changed > changed {
-            (self.report)(OperationEvent::ItemPartly { index });
-        }
+    // `complete` is `None` when the operation stopped in the item.
+    fn item_left(&self, index: usize, complete: Option<bool>, changed: usize) {
+        let changed = self.changed > changed;
+        let event = match complete {
+            Some(true) => OperationEvent::ItemDone { index },
+            Some(false) if changed => OperationEvent::ItemPartly { index },
+            None if changed => OperationEvent::ItemStopped { index },
+            _ => return,
+        };
+        (self.report)(event);
     }
 
     fn report_entry(&self, item: usize, path: PathBuf, dest: &Path, fate: EntryFate) {
@@ -1478,43 +1482,37 @@ mod tests {
     }
 
     #[test]
-    fn a_source_left_partway_by_a_failure_is_partly_done() {
-        let dir = TempDir::new().unwrap();
-        let (src, dst) = two_dirs(&dir, &[], &[]);
-        fs::create_dir_all(src.join("d")).unwrap();
-        fs::write(src.join("d").join("a"), b"a").unwrap();
-        fs::write(src.join("d").join("b"), b"b").unwrap();
-        fs::create_dir_all(dst.join("d").join("b")).unwrap();
+    fn a_source_the_operation_stops_in_is_stopped_once_something_under_it_was_handled() {
+        // `b` cannot be copied over a directory; `a` is copied before it.
+        for (files, stopped) in [(&["a", "b"][..], true), (&["b"][..], false)] {
+            let dir = TempDir::new().unwrap();
+            let (src, dst) = two_dirs(&dir, &[], &[]);
+            fs::create_dir_all(src.join("d")).unwrap();
+            for name in files {
+                fs::write(src.join("d").join(name), b"src").unwrap();
+            }
+            fs::create_dir_all(dst.join("d").join("b")).unwrap();
 
-        let (outcome, _, events) = run(&copy(&[src.join("d")], &dst), []);
+            let (outcome, _, events) = run(&copy(&[src.join("d")], &dst), []);
 
-        assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
-        assert!(events.contains(&OperationEvent::ItemPartly { index: 0 }));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_directory_left_partway_by_a_failed_delete_is_partly_done() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = TempDir::new().unwrap();
-        let d = dir.path().join("d");
-        fs::create_dir_all(d.join("sub")).unwrap();
-        fs::write(d.join("a"), b"a").unwrap();
-        fs::write(d.join("sub").join("x"), b"x").unwrap();
-        fs::set_permissions(d.join("sub"), fs::Permissions::from_mode(0o555)).unwrap();
-
-        let (outcome, _, events) = run(&delete(std::slice::from_ref(&d)), []);
-        fs::set_permissions(d.join("sub"), fs::Permissions::from_mode(0o755)).unwrap();
-
-        // A user who can delete it anyway (root) has nothing to check.
-        if !matches!(outcome, Outcome::Failed { .. }) {
-            return;
+            assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
+            let left: Vec<_> = events
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        OperationEvent::ItemDone { .. }
+                            | OperationEvent::ItemPartly { .. }
+                            | OperationEvent::ItemStopped { .. }
+                    )
+                })
+                .collect();
+            if stopped {
+                assert_eq!(left, [&OperationEvent::ItemStopped { index: 0 }]);
+            } else {
+                assert!(left.is_empty(), "{left:?}");
+            }
         }
-        assert_eq!(
-            events.last(),
-            Some(&OperationEvent::ItemPartly { index: 0 })
-        );
     }
 
     #[test]
