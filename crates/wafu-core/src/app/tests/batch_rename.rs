@@ -236,7 +236,7 @@ fn a_finished_batch_rename_lists_the_items_renamed() {
     harness.operation(OperationEvent::ItemDone { index: 0 });
     harness.operation(OperationEvent::ItemDone { index: 1 });
 
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(
         harness.log().last().cloned(),
@@ -297,7 +297,7 @@ fn the_cursor_follows_the_item_it_was_on_at_enter_through_reloads_in_a_chain() {
     harness.operation(OperationEvent::ItemDone { index: 1 });
     harness.load(Side::Left, vec![file("1"), file("3"), file("4")]);
     harness.operation(OperationEvent::ItemDone { index: 0 });
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
     harness.load(Side::Left, vec![file("2"), file("3"), file("4")]);
 
     assert_eq!(harness.cursor_name(Side::Left), "3");
@@ -313,7 +313,7 @@ fn the_cursor_follows_its_item_to_another_row() {
     harness.press("Enter");
     harness.operation(OperationEvent::ItemDone { index: 0 });
 
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
     harness.load(Side::Left, vec![file("0"), file("a"), file("b")]);
 
     assert_eq!(harness.cursor_name(Side::Left), "0");
@@ -347,7 +347,7 @@ fn a_pane_showing_a_renamed_directory_follows_it() {
     harness.operation(OperationEvent::ItemDone { index: 0 });
     harness.take_effects();
 
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     let moved = Location::new(path(LEFT, "d2"));
     assert!(harness.take_effects().iter().any(|effect| matches!(

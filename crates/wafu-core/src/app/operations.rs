@@ -15,8 +15,8 @@ use crate::filter::Filter;
 use crate::key::{Key, KeyBase, NamedKey};
 use crate::location::{ArchiveFormat, Location, Passwords};
 use crate::operation::{
-    ArchiveEntries, ArchiveOutput, EntryFate, FindQuery, OperationEvent, OperationKind,
-    OperationLog, OperationSpec, Outcome, Renames, Reply, Sources, TempUse,
+    ArchiveEntries, ArchiveOutput, FindQuery, OperationEvent, OperationKind, OperationLog,
+    OperationSpec, Outcome, Renames, Reply, Sources, TempUse,
 };
 use crate::pane::{HistoryMove, Targets};
 use crate::path::with_slashes;
@@ -406,14 +406,6 @@ impl App {
                     *done = true;
                 }
             }
-            OperationEvent::Entry {
-                fate: EntryFate::Unwritable(_),
-                ..
-            } => {
-                if let Some(temp) = &mut operation.temp {
-                    temp.entry_skipped = true;
-                }
-            }
             OperationEvent::ItemPartly { .. }
             | OperationEvent::Entry { .. }
             | OperationEvent::Output { .. }
@@ -780,7 +772,6 @@ impl App {
                 action: TempAction::Edit,
                 from: location.clone(),
                 targets: vec![entry.name.clone()],
-                entry_skipped: false,
             };
             let entries = self.archive_entries(&location, std::slice::from_ref(&entry.name));
             self.start_temp(temp, entries, effects);
@@ -796,7 +787,6 @@ impl App {
                 action: TempAction::Edit,
                 from,
                 targets: vec![OsString::from(&name)],
-                entry_skipped: false,
             };
             let entries = ArchiveEntries {
                 archive: source.path,
@@ -849,7 +839,6 @@ impl App {
                 action: TempAction::Run { executable },
                 from: location.clone(),
                 targets: vec![entry.name.clone()],
-                entry_skipped: false,
             };
             let entries = self.archive_entries(&location, std::slice::from_ref(&entry.name));
             self.start_temp(temp, entries, effects);
@@ -924,7 +913,6 @@ impl App {
             action: TempAction::Spawn { name, line },
             from: targets.location,
             targets: names,
-            entry_skipped: false,
         };
         self.start_temp(temp, entries, effects);
     }
@@ -948,7 +936,6 @@ impl App {
                 action: TempAction::Spawn { name, line },
                 from: location.clone(),
                 targets: vec![entry.name.clone()],
-                entry_skipped: false,
             };
             let entries = self.archive_entries(location, std::slice::from_ref(&entry.name));
             self.start_temp(temp, entries, effects);
@@ -1299,7 +1286,6 @@ impl App {
             action: TempAction::OpenWithOs,
             from: location.clone(),
             targets: vec![name],
-            entry_skipped: false,
         }
     }
 
@@ -1425,11 +1411,9 @@ impl App {
         };
         self.popup = None;
         // Another program is not handed a set of files with some left out.
-        let launch = matches!(outcome, Outcome::Completed { .. })
-            && operation
-                .temp
-                .as_ref()
-                .is_some_and(|temp| !temp.entry_skipped);
+        let launch = matches!(outcome, Outcome::Completed)
+            && operation.temp.is_some()
+            && operation.log.wrote_all();
         let lines = operation.log.lines(outcome);
         if let Outcome::Found { paths, .. } = outcome {
             self.popup = Some(Popup::List(ListPopup::found(
@@ -1634,7 +1618,6 @@ struct Temp {
     action: TempAction,
     from: Location,
     targets: Vec<OsString>,
-    entry_skipped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -181,10 +181,7 @@ pub enum OperationEvent {
 /// How an operation ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// `skipped` counts the files, links, and directories left out.
-    Completed {
-        skipped: usize,
-    },
+    Completed,
     Cancelled,
     /// The end of a `Find`, sorted by path. `truncated` means it stopped at
     /// the most it collects.
@@ -343,6 +340,7 @@ pub(crate) struct OperationLog {
     partly: Vec<bool>,
     written: Option<(PathBuf, bool)>,
     unreadable: usize,
+    unwritable: usize,
     // The old name of the item a failed rename left under a temporary name,
     // and that name.
     left: Option<(String, String)>,
@@ -368,6 +366,7 @@ impl OperationLog {
             pattern: None,
             written: None,
             unreadable: 0,
+            unwritable: 0,
             left: None,
             temp: None,
         }
@@ -413,6 +412,10 @@ impl OperationLog {
                 self.written = Some((path.clone(), *replace));
             }
             OperationEvent::Unreadable { .. } => self.unreadable += 1,
+            OperationEvent::Entry {
+                fate: EntryFate::Unwritable(_),
+                ..
+            } => self.unwritable += 1,
             OperationEvent::Progress { .. }
             | OperationEvent::Entry { .. }
             | OperationEvent::CycleBroken { .. }
@@ -421,6 +424,10 @@ impl OperationLog {
             | OperationEvent::TempDir(_)
             | OperationEvent::Finished(_) => {}
         }
+    }
+
+    pub(crate) fn wrote_all(&self) -> bool {
+        self.unwritable == 0
     }
 
     pub(crate) fn entry_line(&self, event: &OperationEvent) -> Option<String> {
@@ -566,11 +573,12 @@ impl OperationLog {
                     "Cannot {verb} {subject}{whereabouts}: {error}{side}{left}"
                 ))
             }
-            Outcome::Completed { skipped } => self.temp.as_ref().map(|temp| {
+            Outcome::Completed => self.temp.as_ref().map(|temp| {
                 format!(
-                    "Cannot {}: {skipped} {} skipped",
+                    "Cannot {}: {} {} skipped",
                     self.temp_head(temp),
-                    plural(*skipped, "entry was", "entries were")
+                    self.unwritable,
+                    plural(self.unwritable, "entry was", "entries were")
                 )
             }),
             Outcome::Found { .. } | Outcome::Measured { .. } => None,
@@ -886,7 +894,7 @@ mod tests {
 
     #[test]
     fn a_completed_operation_says_what_it_did_from_where_to_where() {
-        let line = |kind| done(log(kind, &["a"]), &[0]).lines(&completed());
+        let line = |kind| done(log(kind, &["a"]), &[0]).lines(&Outcome::Completed);
 
         assert_eq!(line(OperationKind::Copy), ["Copied a from /s to /d"]);
         assert_eq!(line(OperationKind::Move), ["Moved a from /s to /d"]);
@@ -914,7 +922,7 @@ mod tests {
         );
 
         assert_eq!(
-            log.lines(&completed()),
+            log.lines(&Outcome::Completed),
             ["Copied b.txt from a.zip:/dir to /d"]
         );
     }
@@ -924,7 +932,7 @@ mod tests {
         let log = done(log(OperationKind::Move, &["a", "b", "c"]), &[0, 2]);
 
         assert_eq!(
-            log.lines(&completed()),
+            log.lines(&Outcome::Completed),
             ["Moved 2 of 3 items (a, c) from /s to /d"]
         );
     }
@@ -933,7 +941,7 @@ mod tests {
     fn nothing_done_makes_no_summary() {
         let log = log(OperationKind::Move, &["a", "b"]);
 
-        assert_eq!(log.lines(&completed()), Vec::<String>::new());
+        assert_eq!(log.lines(&Outcome::Completed), Vec::<String>::new());
     }
 
     #[test]
@@ -943,7 +951,7 @@ mod tests {
         log.record(&OperationEvent::ItemPartly { index: 3 });
 
         assert_eq!(
-            log.lines(&completed()),
+            log.lines(&Outcome::Completed),
             [
                 "Moved 1 of 4 items (a) from /s to /d",
                 "Partly moved 2 items (b, d) from /s to /d",
@@ -1092,11 +1100,11 @@ mod tests {
         };
 
         assert_eq!(
-            paste(&["/a/x", "/a/y"]).lines(&completed()),
+            paste(&["/a/x", "/a/y"]).lines(&Outcome::Completed),
             ["Pasted 2 items (x, y) from /a to /d"]
         );
         assert_eq!(
-            paste(&["/a/x", "/b/y"]).lines(&completed()),
+            paste(&["/a/x", "/b/y"]).lines(&Outcome::Completed),
             ["Pasted 2 items (/a/x, /b/y) to /d"]
         );
         assert_eq!(
@@ -1210,22 +1218,22 @@ mod tests {
         };
 
         assert_eq!(
-            compress(Some(("/d/out.zip", false))).lines(&completed()),
+            compress(Some(("/d/out.zip", false))).lines(&Outcome::Completed),
             ["Compressed 2 items (a, b) from /s to /d/out.zip"]
         );
         assert_eq!(
-            compress(Some(("/d/out (2).zip", false))).lines(&completed()),
+            compress(Some(("/d/out (2).zip", false))).lines(&Outcome::Completed),
             ["Compressed 2 items (a, b) from /s to /d/out (2).zip"]
         );
         assert_eq!(
-            compress(Some(("/d/out.zip", true))).lines(&completed()),
+            compress(Some(("/d/out.zip", true))).lines(&Outcome::Completed),
             [
                 "Replaced /d/out.zip",
                 "Compressed 2 items (a, b) from /s to /d/out.zip",
             ]
         );
         assert_eq!(
-            compress(None).lines(&completed()),
+            compress(None).lines(&Outcome::Completed),
             ["Skipped 2 items (a, b) from /s to /d/out.zip: already exists"]
         );
     }
@@ -1371,20 +1379,23 @@ mod tests {
 
     #[test]
     fn a_temporary_extraction_says_what_it_skipped_and_that_it_did_not_start() {
-        let edit = temp(TempUse::Edit, &["c.txt"]);
+        let mut edit = temp(TempUse::Edit, &["c.txt"]);
         let skipped = entry("x", "/tmp/w", EntryFate::Unwritable(IoError::new("unsafe")));
-        let two = temp(TempUse::Start("$term".to_owned()), &["b.txt", "c.txt"]);
+        let mut two = temp(TempUse::Start("$term".to_owned()), &["b.txt", "c.txt"]);
+        edit.record(&skipped);
+        edit.record(&skipped);
+        two.record(&skipped);
 
         assert_eq!(
             edit.entry_line(&skipped).unwrap(),
             "Skipped a.zip:/dir/x: unsafe"
         );
         assert_eq!(
-            edit.lines(&Outcome::Completed { skipped: 2 }),
+            edit.lines(&Outcome::Completed),
             ["Cannot edit a.zip:/dir/c.txt: 2 entries were skipped"]
         );
         assert_eq!(
-            two.lines(&Outcome::Completed { skipped: 1 }),
+            two.lines(&Outcome::Completed),
             ["Cannot start $term on 2 items (b.txt, c.txt) in a.zip:/dir: 1 entry was skipped"]
         );
     }
@@ -1445,9 +1456,5 @@ mod tests {
             at_destination,
             error: IoError::new("denied"),
         }
-    }
-
-    fn completed() -> Outcome {
-        Outcome::Completed { skipped: 0 }
     }
 }

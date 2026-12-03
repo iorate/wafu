@@ -56,7 +56,6 @@ struct Worker<'a> {
     // "Apply to all" from an earlier conflict.
     policy: Option<Policy>,
     done: usize,
-    skipped: usize,
     last_progress: Option<Instant>,
     // The source being worked on and the directory it is in, which the
     // paths reported for the entries under it start from.
@@ -82,7 +81,6 @@ impl<'a> Worker<'a> {
             report,
             policy: None,
             done: 0,
-            skipped: 0,
             last_progress: None,
             item: 0,
             base: PathBuf::new(),
@@ -105,9 +103,7 @@ impl Worker<'_> {
             Sources::Entries(_) | Sources::Renames(_) => {}
         }
         match self.run_all(spec) {
-            Ok(()) => Outcome::Completed {
-                skipped: self.skipped,
-            },
+            Ok(()) => Outcome::Completed,
             Err(Stop::Cancelled) => Outcome::Cancelled,
             Err(Stop::Failed(failure) | Stop::Entry(failure)) => Outcome::Failed {
                 on: failure.on.unwrap_or(FailedOn::Whole),
@@ -415,10 +411,7 @@ impl Worker<'_> {
                         renamed,
                     }));
                 }
-                Resolution::Skip => {
-                    self.skipped += 1;
-                    return Ok(None);
-                }
+                Resolution::Skip => return Ok(None),
                 Resolution::Rename(name) => {
                     let parent = dst.parent().map(Path::to_path_buf).unwrap_or_default();
                     dst = parent.join(name);
@@ -531,7 +524,6 @@ impl Worker<'_> {
                 self.move_to(src, &dst, &meta)
             }
             Resolution::Skip => {
-                self.skipped += 1;
                 self.report_skipped(src);
                 Ok(false)
             }
@@ -1311,7 +1303,7 @@ mod tests {
 
         let (outcome, done, events) = run(&copy(&[src.join("a"), src.join("d")], &dst), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 5);
         assert_eq!(fs::read(dst.join("a")).unwrap(), b"hello");
         assert_eq!(fs::read(dst.join("d").join("b")).unwrap(), b"x");
@@ -1355,7 +1347,7 @@ mod tests {
 
         let (outcome, _, _) = run(&copy(&[src.join("x")], &dst), []);
 
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(
             fs::metadata(dst.join("x")).unwrap().permissions().mode() & 0o777,
             0o755
@@ -1374,7 +1366,7 @@ mod tests {
 
         let (outcome, _, _) = run(&copy(&[src.join("d")], &dst), []);
 
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert!(dst.join("d").join("new").is_file());
         assert!(dst.join("d").join("old").is_file());
     }
@@ -1389,7 +1381,7 @@ mod tests {
             [Reply::Overwrite { all: false }, Reply::Skip { all: false }],
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert_eq!(fs::read(dst.join("a")).unwrap(), b"src a");
         assert_eq!(fs::read(dst.join("b")).unwrap(), b"dst b");
@@ -1535,7 +1527,7 @@ mod tests {
             [Reply::Skip { all: true }],
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 3 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 0);
         assert_eq!(conflicts(&events), 1);
         assert_eq!(fs::read(dst.join("c")).unwrap(), b"dst c");
@@ -1544,7 +1536,7 @@ mod tests {
             &copy(&[src.join("a"), src.join("b")], &dst),
             [Reply::Overwrite { all: true }],
         );
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         assert_eq!(conflicts(&events), 1);
         assert_eq!(fs::read(dst.join("b")).unwrap(), b"src b");
@@ -1563,7 +1555,7 @@ mod tests {
             ],
         );
 
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert_eq!(fs::read(dst.join("a3")).unwrap(), b"src a");
         assert_eq!(fs::read(dst.join("a2")).unwrap(), b"dst a2");
@@ -1618,7 +1610,7 @@ mod tests {
             [Reply::Overwrite { all: false }],
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert!(!fs::symlink_metadata(dst.join("a")).unwrap().is_symlink());
         assert_eq!(fs::read(dst.join("a")).unwrap(), b"src a");
     }
@@ -1722,7 +1714,7 @@ mod tests {
 
         let (outcome, done, _) = run(&copy(&[src.join("link"), src.join("broken")], &dst), []);
 
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         assert_eq!(fs::read_link(dst.join("link")).unwrap(), Path::new("real"));
         assert_eq!(
@@ -1732,7 +1724,7 @@ mod tests {
 
         let (outcome, done, _) = run(&delete(&[src.join("link")]), []);
 
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert!(!src.join("link").exists());
         assert!(src.join("real").is_file());
@@ -1750,7 +1742,7 @@ mod tests {
             [Reply::Overwrite { all: false }],
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert_eq!(fs::read_link(dst.join("l")).unwrap(), Path::new("real"));
         assert_eq!(fs::read_dir(&dst).unwrap().count(), 1);
@@ -1770,7 +1762,7 @@ mod tests {
 
         let (outcome, done, _) = run(&delete(std::slice::from_ref(&link)), []);
 
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert!(fs::symlink_metadata(&link).is_err());
         assert!(real.join("a").is_file());
@@ -1791,7 +1783,7 @@ mod tests {
             [Reply::Skip { all: false }],
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 3);
         assert!(!src.join("a").exists());
         assert_eq!(fs::read(dst.join("a")).unwrap(), b"src a");
@@ -1822,7 +1814,7 @@ mod tests {
             ],
         );
 
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         assert_eq!(fs::read(dst.join("a")).unwrap(), b"src a");
         assert_eq!(fs::read(dst.join("b")).unwrap(), b"dst b");
@@ -2004,7 +1996,7 @@ mod tests {
 
         let (outcome, done, events) = run(&delete(std::slice::from_ref(&d)), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 4);
         assert!(!d.exists());
         assert_eq!(events.last(), Some(&OperationEvent::ItemDone { index: 0 }));

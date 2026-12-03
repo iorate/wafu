@@ -787,7 +787,7 @@ fn copy_inside_an_archive_extracts_the_marked_entries_to_the_other_side() {
     harness.operation(OperationEvent::ItemDone { index: 0 });
     assert_eq!(harness.marks(Side::Left), ["inner.zip"]);
 
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(
         harness.log().last().cloned(),
@@ -820,7 +820,7 @@ fn a_skipped_entry_is_logged_as_it_comes_and_keeps_its_mark() {
             "Skipped b.txt from a.zip:/ to {RIGHT}: the entry name is unsafe"
         )]
     );
-    harness.finish(Outcome::Completed { skipped: 1 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(harness.marks(Side::Left), ["b.txt"]);
 }
@@ -844,7 +844,7 @@ fn extract_unpacks_the_targets_into_the_other_side() {
     assert_eq!(harness.view().popup.unwrap().title, "Extracting");
 
     harness.operation(OperationEvent::ItemDone { index: 0 });
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(
         harness.log().last().cloned(),
@@ -1085,7 +1085,7 @@ fn compress_asks_for_the_name_and_a_password_in_one_popup() {
         path: path(RIGHT, "note.txt (2).zip"),
         replace: false,
     });
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(
         harness.log().last().cloned(),
@@ -1105,7 +1105,7 @@ fn a_compression_whose_output_was_kept_names_the_output_asked_for() {
     harness.press("Enter");
     assert!(harness.start_operation().is_some());
 
-    harness.finish(Outcome::Completed { skipped: 1 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(
         harness.log().last().cloned(),
@@ -1319,7 +1319,7 @@ fn a_password_is_asked_once_and_remembered_inside_the_archive() {
     );
     assert_eq!(harness.view().popup.unwrap().title, "Copying");
 
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
     harness.take_effects();
     harness.press("C");
 
@@ -1364,7 +1364,7 @@ fn the_parent_row_of_a_nested_archive_root_is_extracted_without_the_nested_archi
     harness.edit("pw");
     harness.press("Enter");
     harness.operation(OperationEvent::ItemDone { index: 0 });
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
     harness.press("Home");
     harness.take_effects();
 
@@ -1447,7 +1447,7 @@ fn a_wrong_password_for_a_nested_archive_being_extracted_keeps_the_one_the_pane_
     harness.edit("pw");
     harness.press("Enter");
     harness.operation(OperationEvent::ItemDone { index: 0 });
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
     harness.press("Home");
     harness.press("U");
     harness.operation(OperationEvent::NeedPassword {
@@ -1491,7 +1491,7 @@ fn edit_inside_an_archive_extracts_to_a_temporary_directory_and_then_starts_the_
     assert_eq!(harness.view().popup.unwrap().title, "Extracting");
 
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     let effects = harness.take_effects();
     assert!(matches!(
@@ -1517,7 +1517,7 @@ fn edit_inside_an_archive_keeps_the_marks_of_the_extracted_entries() {
     harness.press("E");
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
     harness.operation(OperationEvent::ItemDone { index: 0 });
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(harness.marks(Side::Left), ["b.txt"]);
 }
@@ -1538,7 +1538,7 @@ fn open_alternative_inside_an_archive_extracts_the_cursor_entry_alone_and_then_s
     assert_eq!(spec.sources, Sources::Entries(entries(&["b.txt"], None)));
 
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     let effects = harness.take_effects();
     assert!(matches!(
@@ -1628,7 +1628,7 @@ fn open_with_os_inside_an_archive_extracts_the_cursor_entry() {
     );
 
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     let effects = harness.take_effects();
     assert!(matches!(
@@ -1645,7 +1645,7 @@ fn an_extracted_entry_that_cannot_be_opened_is_named_where_it_is_in_the_archive(
     harness.press("Space");
     harness.press("Ctrl+Enter");
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     harness.send(Msg::Io(IoEvent::Opened {
         path: path(TEMP, "inner.zip"),
@@ -1726,7 +1726,7 @@ fn run_inside_an_archive_extracts_the_cursor_entry_alone_and_then_opens_the_dial
     assert!(harness.popup().is_none());
 
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     let field = &harness.view().popup.unwrap().fields[0];
     let line = CommandLine::parse(&field.text, Os::Linux).unwrap();
@@ -1741,7 +1741,7 @@ fn a_line_run_from_the_dialog_after_an_extraction_names_where_the_entry_was() {
     harness.press("Down");
     harness.press("X");
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
     harness.take_effects();
 
     harness.edit("other -n");
@@ -1808,7 +1808,7 @@ fn run_command_line_inside_an_archive_with_paths_extracts_them_and_then_starts()
     assert_eq!(spec.kind, OperationKind::ExtractToTemp);
 
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(
         harness.take_effects().last(),
@@ -1843,7 +1843,7 @@ fn an_external_command_with_the_cursor_path_inside_an_archive_extracts_the_curso
     );
 
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     let effects = harness.take_effects();
     let Some(Effect::Spawn {
@@ -1881,7 +1881,7 @@ fn an_external_command_with_the_marked_paths_inside_an_archive_extracts_the_mark
     assert_eq!(spec.sources, Sources::Entries(entries(&["b.txt"], None)));
 
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     let effects = harness.take_effects();
     let Some(Effect::Spawn { args, .. }) = effects.last() else {
@@ -1931,7 +1931,7 @@ fn an_external_command_on_the_parent_row_inside_a_directory_extracts_the_directo
     let spec = harness.start_operation().unwrap();
     assert_eq!(spec.sources, Sources::Entries(entries(&["docs"], None)));
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     let effects = harness.take_effects();
     let Some(Effect::Spawn { args, .. }) = effects.last() else {
@@ -1972,7 +1972,7 @@ fn an_external_command_on_the_parent_row_with_marks_extracts_the_marks_alone() {
         })
     );
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     let effects = harness.take_effects();
     let Some(Effect::Spawn { args, .. }) = effects.last() else {
@@ -2000,7 +2000,7 @@ fn an_external_command_with_the_cursor_path_on_the_parent_row_with_marks_extract
     let spec = harness.start_operation().unwrap();
     assert_eq!(spec.sources, Sources::Entries(entries(&["docs"], None)));
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     let effects = harness.take_effects();
     let Some(Effect::Spawn { args, .. }) = effects.last() else {
@@ -2130,7 +2130,7 @@ fn a_temporary_extraction_with_skipped_entries_starts_nothing() {
     });
     harness.take_effects();
 
-    harness.finish(Outcome::Completed { skipped: 1 });
+    harness.finish(Outcome::Completed);
 
     let effects = harness.take_effects();
     assert!(
@@ -2218,7 +2218,7 @@ fn a_temporary_extraction_of_several_marked_entries_is_logged_with_their_number(
         });
     }
 
-    harness.finish(Outcome::Completed { skipped: 2 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(
         harness.log().last().map(String::as_str),
@@ -2523,7 +2523,7 @@ fn syncing_from_another_archive() -> Harness {
     });
     harness.edit("c");
     harness.press("Enter");
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
     assert_eq!(
         harness.archive_passwords(Side::Left),
         passwords(&[Some("c")])
