@@ -114,7 +114,7 @@ impl App {
     // The popup is taken out first and put back unless the key closed it.
     pub(super) fn popup_key(&mut self, key: Key, effects: &mut Vec<Effect>) {
         // As in the file list, a key with a modifier is another key. Alt
-        // alone scrolls a list that never takes the focus from the field.
+        // alone scrolls a list without a cursor.
         if key.modified() {
             if key.alt
                 && !key.ctrl

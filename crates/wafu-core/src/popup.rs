@@ -1505,7 +1505,6 @@ impl LineScroll {
         self.top = top.min(self.end(count, area));
     }
 
-    // Other keys than the arrows, the page keys, Home, and End do nothing.
     pub(crate) fn scroll_key(&mut self, key: KeyBase, count: usize, area: usize) {
         let rows = |index| self.rows.get(index);
         self.top = match key {
