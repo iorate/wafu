@@ -1,7 +1,11 @@
 //! Throwaway diagnostic for the directory tree dialog (`SHBrowseForFolderW`)
 //! and the WSL "Linux" shell folder. Run on Windows:
 //!
-//! `cargo run -p wafu-io --example tree_probe -- [--path <dir>] [--dialogs] [--only 1,7,9]`
+//! `cargo run -p wafu-io --example tree_probe -- [--facts] [--path <dir>] [--dialogs]
+//! [--only 1,7,9] [--repeat <n>]`
+//!
+//! `--facts` runs Part 1 (registry, shell items, enumerations); `--only`
+//! implies `--dialogs`; `--repeat` runs the selected dialogs n times.
 
 #[cfg(not(windows))]
 fn main() {
@@ -15,12 +19,15 @@ fn main() {
 
 #[cfg(windows)]
 mod probe {
+    use std::cell::{Cell, RefCell};
+    use std::ffi::c_void;
     use std::panic::AssertUnwindSafe;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, HWND, LPARAM, MAX_PATH, S_OK, WIN32_ERROR,
-        WPARAM,
+        E_NOINTERFACE, E_POINTER, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, HWND, LPARAM,
+        MAX_PATH, S_FALSE, S_OK, WIN32_ERROR, WPARAM,
     };
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
     use windows::Win32::System::Registry::{
@@ -28,20 +35,26 @@ mod probe {
         REG_EXPAND_SZ, REG_MULTI_SZ, REG_QWORD, REG_SZ, REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_ANY,
         RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
     };
-    use windows::Win32::System::SystemServices::SFGAO_FLAGS;
-    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::System::SystemServices::{
+        SFGAO_FILESYSANCESTOR, SFGAO_FILESYSTEM, SFGAO_FLAGS,
+    };
+    use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
     use windows::Win32::UI::Shell::{
-        BFFM_INITIALIZED, BFFM_IUNKNOWN, BFFM_SELCHANGED, BFFM_SETSELECTIONW, BFFM_VALIDATEFAILEDW,
-        BHID_EnumItems, BHID_SFObject, BIF_NEWDIALOGSTYLE, BIF_NONEWFOLDERBUTTON,
-        BIF_RETURNONLYFSDIRS, BROWSEINFOW, FOLDERID_ComputerFolder, FOLDERID_Desktop,
-        FOLDERID_NetworkFolder, GPFIDL_DEFAULT, IEnumIDList, IEnumShellItems, ILCombine, ILFree,
-        ILIsEqual, ILIsParent, IShellFolder, IShellItem, SHBrowseForFolderW, SHCONTF_FOLDERS,
-        SHCONTF_INCLUDEHIDDEN, SHCreateItemFromIDList, SHGetDesktopFolder, SHGetIDListFromObject,
-        SHGetKnownFolderIDList, SHGetNameFromIDList, SHGetPathFromIDListEx, SHParseDisplayName,
-        SIGDN, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
+        BFFM_ENABLEOK, BFFM_INITIALIZED, BFFM_IUNKNOWN, BFFM_SELCHANGED, BFFM_SETSELECTIONW,
+        BFFM_VALIDATEFAILEDW, BHID_EnumItems, BHID_SFObject, BIF_NEWDIALOGSTYLE,
+        BIF_NONEWFOLDERBUTTON, BIF_RETURNONLYFSDIRS, BROWSEINFOW, FOLDERID_ComputerFolder,
+        FOLDERID_Desktop, FOLDERID_NetworkFolder, GPFIDL_DEFAULT, IEnumIDList, IEnumShellItems,
+        IFolderFilter, IFolderFilter_Vtbl, IFolderFilterSite, ILCombine, ILFree, ILIsEqual,
+        ILIsParent, IShellFolder, IShellItem, SHBrowseForFolderW, SHCONTF_FOLDERS,
+        SHCONTF_INCLUDEHIDDEN, SHCreateItemFromIDList, SHGDN_FORPARSING, SHGDN_NORMAL, SHGDNF,
+        SHGetDesktopFolder, SHGetIDListFromObject, SHGetKnownFolderIDList, SHGetNameFromIDList,
+        SHGetPathFromIDListEx, SHParseDisplayName, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING,
+        SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, StrRetToStrW,
     };
     use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
-    use windows::core::{GUID, HRESULT, HSTRING, PCWSTR, PWSTR};
+    use windows::core::{
+        GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, PWSTR,
+    };
 
     // Every line goes to stdout with a prefix and is flushed at once; write
     // errors are ignored so that printing never panics inside the callback.
@@ -157,13 +170,19 @@ mod probe {
     pub fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
         out!("tree_probe args: {args:?}");
+        let mut facts = false;
         let mut dialogs = false;
         let mut path: Option<String> = None;
         let mut only: Option<Vec<u32>> = None;
+        let mut repeat = 1u32;
         let mut iter = args.iter();
         while let Some(arg) = iter.next() {
             match arg.as_str() {
+                "--facts" => facts = true,
                 "--dialogs" => dialogs = true,
+                "--repeat" => {
+                    repeat = iter.next().and_then(|n| n.trim().parse().ok()).unwrap_or(1);
+                }
                 "--path" => path = iter.next().cloned(),
                 "--only" => {
                     only = iter.next().map(|list| {
@@ -175,14 +194,36 @@ mod probe {
                 other => out!("unknown argument ignored: {other}"),
             }
         }
-        out!("dialogs={dialogs} path={path:?} only={only:?}");
+        dialogs |= only.is_some();
+        out!("facts={facts} dialogs={dialogs} path={path:?} only={only:?} repeat={repeat}");
         init_com();
-        let distros = part1_registry();
+        let distros = if facts {
+            part1_registry()
+        } else {
+            distributions()
+        };
         let distro = distros.first().cloned();
         out!("chosen <distro> = {distro:?}");
-        part1_shell(&distros, path.as_deref());
+        if facts {
+            part1_shell(&distros, path.as_deref());
+        } else {
+            out!("(Part 1 skipped: pass --facts to run it)");
+        }
         if dialogs {
-            part2_dialogs(distro.as_deref(), path.as_deref(), only.as_deref());
+            let mut rows = Vec::new();
+            for run in 1..=repeat {
+                let mut ctx = Ctx {
+                    run,
+                    rows: &mut rows,
+                };
+                part2_dialogs(
+                    &mut ctx,
+                    distro.as_deref(),
+                    path.as_deref(),
+                    only.as_deref(),
+                );
+            }
+            print_summary(&rows);
         } else {
             out!("(Part 2 skipped: pass --dialogs to run the dialog variants)");
         }
@@ -485,6 +526,22 @@ mod probe {
         distros
     }
 
+    // The registered WSL distribution names, read without printing Part 1.
+    fn distributions() -> Vec<String> {
+        let distros: Vec<String> = subkeys(HKEY_CURRENT_USER, LXSS)
+            .into_iter()
+            .filter_map(|sub| {
+                let key = format!(r"{LXSS}\{sub}");
+                match reg_read(HKEY_CURRENT_USER, &key, Some("DistributionName")) {
+                    Ok((ty, data)) if ty == REG_SZ => Some(wide_to_string(&utf16_of_bytes(&data))),
+                    _ => None,
+                }
+            })
+            .collect();
+        out!("distributions found: {distros:?}");
+        distros
+    }
+
     // ------------------------------------------------------------- shell items
 
     #[allow(unsafe_code)]
@@ -496,16 +553,17 @@ mod probe {
         }
     }
 
+    // The file system path, as `browse_tree.rs` gets it.
     #[allow(unsafe_code)]
-    fn path_of(pidl: *const ITEMIDLIST) -> String {
+    fn fs_path(pidl: *const ITEMIDLIST) -> Option<String> {
         let mut buffer = vec![0u16; 32768];
         // SAFETY: `pidl` is a valid item list and `buffer` is writable for its length.
         let ok = unsafe { SHGetPathFromIDListEx(pidl, &mut buffer, GPFIDL_DEFAULT) };
-        if ok.as_bool() {
-            format!("ok {:?}", wide_to_string(&buffer))
-        } else {
-            "FALSE".to_owned()
-        }
+        ok.as_bool().then(|| wide_to_string(&buffer))
+    }
+
+    fn path_of(pidl: *const ITEMIDLIST) -> String {
+        fs_path(pidl).map_or_else(|| "FALSE".to_owned(), |p| format!("ok {p:?}"))
     }
 
     #[allow(unsafe_code)]
@@ -835,8 +893,50 @@ mod probe {
         Pidl(Pidl),
     }
 
+    // The mechanisms prototyped for the dialog without RETURNONLYFSDIRS.
+    #[derive(Clone, Copy)]
+    struct Mode {
+        // Send BFFM_ENABLEOK on each BFFM_SELCHANGED, as `browse_tree.rs` does.
+        enable_ok: bool,
+        // Install an `IFolderFilter` on BFFM_IUNKNOWN.
+        filter: bool,
+    }
+
+    const PLAIN: Mode = Mode {
+        enable_ok: false,
+        filter: false,
+    };
+    const OK_ONLY: Mode = Mode {
+        enable_ok: true,
+        filter: false,
+    };
+    const OK_FILTER: Mode = Mode {
+        enable_ok: true,
+        filter: true,
+    };
+
     struct DialogState {
         initial: Initial,
+        mode: Mode,
+        // Kept here, besides the reference the site holds, until the dialog returns.
+        filter: Option<IFolderFilter>,
+        initialized: Cell<Option<Instant>>,
+        // The last BFFM_SELCHANGED within `INITIAL_WINDOW` of BFFM_INITIALIZED.
+        initially_selected: RefCell<Option<String>>,
+    }
+
+    const INITIAL_WINDOW: Duration = Duration::from_secs(3);
+
+    struct Row {
+        run: u32,
+        variant: u32,
+        initially_selected: String,
+        returned: String,
+    }
+
+    struct Ctx<'a> {
+        run: u32,
+        rows: &'a mut Vec<Row>,
     }
 
     const FLAGS_NEW_FS: u32 = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON;
@@ -856,13 +956,18 @@ mod probe {
         format!("0x{flags:X} [{}]", parts.join("|"))
     }
 
-    fn part2_dialogs(distro: Option<&str>, path: Option<&str>, only: Option<&[u32]>) {
-        out!("=== Part 2: dialogs ===");
+    fn part2_dialogs(
+        ctx: &mut Ctx,
+        distro: Option<&str>,
+        path: Option<&str>,
+        only: Option<&[u32]>,
+    ) {
+        out!("=== Part 2: dialogs (run {}) ===", ctx.run);
         let wanted = |n: u32| only.is_none_or(|list| list.contains(&n));
         let initial_dir: Option<String> = path
             .map(str::to_owned)
             .or_else(|| distro.map(|d| format!(r"\\wsl.localhost\{d}\home")));
-        out!("initial directory for variants 7-10: {initial_dir:?}");
+        out!("initial directory for variants 7-10, 13, 14: {initial_dir:?}");
         let linux = format!("::{LINUX_CLSID}");
         for (n, desc, flags) in [
             (
@@ -884,7 +989,7 @@ mod probe {
         ] {
             if wanted(n) {
                 if let Some(root) = parse(&linux) {
-                    run_dialog(n, desc, Some(&root), flags, Initial::None);
+                    run_dialog(ctx, n, desc, Some(&root), flags, Initial::None, PLAIN);
                 } else {
                     out!("=== variant {n} skipped: Linux node does not parse ===");
                 }
@@ -893,7 +998,15 @@ mod probe {
         if wanted(5) {
             if let Some(root) = parse(r"\\wsl.localhost") {
                 let desc = r"root=\\wsl.localhost";
-                run_dialog(5, desc, Some(&root), FLAGS_NEW_FS, Initial::None);
+                run_dialog(
+                    ctx,
+                    5,
+                    desc,
+                    Some(&root),
+                    FLAGS_NEW_FS,
+                    Initial::None,
+                    PLAIN,
+                );
             } else {
                 out!(r"=== variant 5 skipped: \\wsl.localhost does not parse ===");
             }
@@ -901,12 +1014,20 @@ mod probe {
         if wanted(6) {
             if let Some(root) = distro.and_then(|d| parse(&format!(r"\\wsl.localhost\{d}"))) {
                 let desc = r"root=\\wsl.localhost\<distro>";
-                run_dialog(6, desc, Some(&root), FLAGS_NEW_FS, Initial::None);
+                run_dialog(
+                    ctx,
+                    6,
+                    desc,
+                    Some(&root),
+                    FLAGS_NEW_FS,
+                    Initial::None,
+                    PLAIN,
+                );
             } else {
                 out!("=== variant 6 skipped: no distribution or it does not parse ===");
             }
         }
-        desktop_variants(initial_dir.as_deref(), &wanted);
+        desktop_variants(ctx, initial_dir.as_deref(), &wanted);
         for (n, desc, flags) in [
             (
                 11,
@@ -922,34 +1043,39 @@ mod probe {
             if wanted(n) {
                 if let Some(root) = known_folder("FOLDERID_NetworkFolder", &FOLDERID_NetworkFolder)
                 {
-                    run_dialog(n, desc, Some(&root), flags, Initial::None);
+                    run_dialog(ctx, n, desc, Some(&root), flags, Initial::None, PLAIN);
                 } else {
                     out!("=== variant {n} skipped: no Network folder ===");
                 }
             }
         }
+        mechanism_variants(ctx, initial_dir.as_deref(), &wanted);
     }
 
     // Variants 7-10: the Desktop root with an initial selection.
-    fn desktop_variants(initial_dir: Option<&str>, wanted: &dyn Fn(u32) -> bool) {
+    fn desktop_variants(ctx: &mut Ctx, initial_dir: Option<&str>, wanted: &dyn Fn(u32) -> bool) {
         if let Some(dir) = initial_dir {
             let by_path = || Initial::Path(HSTRING::from(dir));
             if wanted(7) {
                 run_dialog(
+                    ctx,
                     7,
                     "root=Desktop, select by path",
                     None,
                     FLAGS_NEW_FS,
                     by_path(),
+                    PLAIN,
                 );
             }
             if wanted(8) {
                 run_dialog(
+                    ctx,
                     8,
                     "root=Desktop, select by path (again)",
                     None,
                     FLAGS_NEW_FS,
                     by_path(),
+                    PLAIN,
                 );
             }
             if wanted(9) {
@@ -958,20 +1084,24 @@ mod probe {
                     out!("variant 9: parse failed, running without an initial selection");
                 }
                 run_dialog(
+                    ctx,
                     9,
                     "root=Desktop, select by PIDL",
                     None,
                     FLAGS_NEW_FS,
                     initial,
+                    PLAIN,
                 );
             }
             if wanted(10) {
                 run_dialog(
+                    ctx,
                     10,
                     "root=Desktop, no RETURNONLYFSDIRS, select by path",
                     None,
                     FLAGS_NEW,
                     by_path(),
+                    PLAIN,
                 );
             }
         } else {
@@ -979,21 +1109,90 @@ mod probe {
         }
     }
 
+    // Variants 13-17: no RETURNONLYFSDIRS, with the OK and FILTER mechanisms.
+    fn mechanism_variants(ctx: &mut Ctx, initial_dir: Option<&str>, wanted: &dyn Fn(u32) -> bool) {
+        for (n, desc, mode) in [
+            (13, "root=Desktop, OK, select by path", OK_ONLY),
+            (14, "root=Desktop, OK + FILTER, select by path", OK_FILTER),
+        ] {
+            if wanted(n) {
+                if let Some(dir) = initial_dir {
+                    let initial = Initial::Path(HSTRING::from(dir));
+                    run_dialog(ctx, n, desc, None, FLAGS_NEW, initial, mode);
+                } else {
+                    out!("=== variant {n} skipped: no distribution and no --path ===");
+                }
+            }
+        }
+        for (n, desc, mode) in [
+            (15, "root=Linux node, OK", OK_ONLY),
+            (16, "root=Linux node, OK + FILTER", OK_FILTER),
+        ] {
+            if wanted(n) {
+                if let Some(root) = parse(&format!("::{LINUX_CLSID}")) {
+                    run_dialog(ctx, n, desc, Some(&root), FLAGS_NEW, Initial::None, mode);
+                } else {
+                    out!("=== variant {n} skipped: Linux node does not parse ===");
+                }
+            }
+        }
+        if wanted(17) {
+            if let Some(root) = known_folder("FOLDERID_NetworkFolder", &FOLDERID_NetworkFolder) {
+                let desc = "root=Network, OK + FILTER";
+                run_dialog(
+                    ctx,
+                    17,
+                    desc,
+                    Some(&root),
+                    FLAGS_NEW,
+                    Initial::None,
+                    OK_FILTER,
+                );
+            } else {
+                out!("=== variant 17 skipped: no Network folder ===");
+            }
+        }
+    }
+
     #[allow(unsafe_code)]
-    fn run_dialog(n: u32, desc: &str, root: Option<&Pidl>, flags: u32, initial: Initial) {
-        out!("=== variant {n}: {desc} ===");
+    fn run_dialog(
+        ctx: &mut Ctx,
+        n: u32,
+        desc: &str,
+        root: Option<&Pidl>,
+        flags: u32,
+        initial: Initial,
+        mode: Mode,
+    ) {
+        out!("=== run {} variant {n}: {desc} ===", ctx.run);
         out!("  flags {}", flags_text(flags));
+        out!("  mechanisms: OK={} FILTER={}", mode.enable_ok, mode.filter);
         match &initial {
             Initial::None => out!("  initial selection: none"),
             Initial::Path(p) => out!("  initial selection: by path string {p}"),
             Initial::Pidl(p) => out!("  initial selection: by PIDL {}", one_line(p.ptr())),
         }
-        out!(
-            "  DO: look at whether an error box appears, what the tree shows, whether OK is \
-             enabled; expand the first item; then press OK if enabled, else Cancel"
-        );
-        let state = DialogState { initial };
-        let title = HSTRING::from(format!("tree_probe variant {n}: {desc}"));
+        if mode.enable_ok || mode.filter {
+            out!(
+                "  check: is the initial directory selected; is Linux in the tree; are Recycle \
+                 Bin / Control Panel / Home / Gallery in the tree; select Linux and a normal \
+                 folder and note whether OK is grey on Linux and enabled on the folder; then OK \
+                 on a folder"
+            );
+        } else {
+            out!(
+                "  DO: look at whether an error box appears, what the tree shows, whether OK is \
+                 enabled; expand the first item; then press OK if enabled, else Cancel"
+            );
+        }
+        let state = DialogState {
+            initial,
+            mode,
+            filter: mode.filter.then(new_tree_filter),
+            initialized: Cell::new(None),
+            initially_selected: RefCell::new(None),
+        };
+        let title = HSTRING::from(format!("tree_probe run {} variant {n}: {desc}", ctx.run));
         let mut display_name = [0u16; MAX_PATH as usize];
         let info = BROWSEINFOW {
             hwndOwner: HWND::default(),
@@ -1011,12 +1210,38 @@ mod probe {
         let picked = Pidl(unsafe { SHBrowseForFolderW(&raw const info) });
         out!("  dialog closed after {}", ms(start));
         out!("  pszDisplayName = {:?}", wide_to_string(&display_name));
-        if picked.0.is_null() {
+        let returned = if picked.0.is_null() {
             out!("  result: NULL (cancel/failed)");
+            "none".to_owned()
         } else {
             describe(&format!("variant {n} result"), picked.ptr());
-        }
+            fs_path(picked.ptr()).map_or_else(|| "none".to_owned(), |p| format!("{p:?}"))
+        };
+        let initially_selected = state
+            .initially_selected
+            .take()
+            .unwrap_or_else(|| "(no SELCHANGED within 3 s)".to_owned());
+        ctx.rows.push(Row {
+            run: ctx.run,
+            variant: n,
+            initially_selected,
+            returned,
+        });
         drop(state);
+    }
+
+    fn print_summary(rows: &[Row]) {
+        out!("=== summary ===");
+        out!("  run | variant | initially selected (last SELCHANGED within 3 s) | returned");
+        for row in rows {
+            out!(
+                "  {} | {} | {} | {}",
+                row.run,
+                row.variant,
+                row.initially_selected,
+                row.returned
+            );
+        }
     }
 
     // `data` points to the `DialogState` of the running dialog.
@@ -1042,6 +1267,7 @@ mod probe {
     fn handle_message(hwnd: HWND, msg: u32, lparam: LPARAM, state: &DialogState) {
         match msg {
             BFFM_INITIALIZED => {
+                state.initialized.set(Some(Instant::now()));
                 out!("  cb BFFM_INITIALIZED");
                 let (wparam, lparam, what) = match &state.initial {
                     Initial::None => return,
@@ -1065,8 +1291,23 @@ mod probe {
                 );
             }
             BFFM_SELCHANGED => {
-                let line = one_line(lparam.0 as *const ITEMIDLIST);
+                let at = Instant::now();
+                let pidl = lparam.0 as *const ITEMIDLIST;
+                let line = one_line(pidl);
                 out!("  cb BFFM_SELCHANGED {line}");
+                if state.mode.enable_ok {
+                    enable_ok(hwnd, pidl);
+                }
+                if let Some(init) = state.initialized.get()
+                    && at.duration_since(init) <= INITIAL_WINDOW
+                {
+                    let name = if pidl.is_null() {
+                        "NULL pidl".to_owned()
+                    } else {
+                        name_of(pidl, SIGDN_DESKTOPABSOLUTEPARSING)
+                    };
+                    *state.initially_selected.borrow_mut() = Some(name);
+                }
             }
             BFFM_VALIDATEFAILEDW => {
                 let text = PCWSTR(lparam.0 as *const u16);
@@ -1074,8 +1315,238 @@ mod probe {
                 let text = unsafe { text.to_string() }.unwrap_or_default();
                 out!("  cb BFFM_VALIDATEFAILEDW {text:?}");
             }
-            BFFM_IUNKNOWN => out!("  cb BFFM_IUNKNOWN (pointer 0x{:X})", lparam.0),
+            BFFM_IUNKNOWN => {
+                out!("  cb BFFM_IUNKNOWN (pointer 0x{:X})", lparam.0);
+                if let Some(filter) = &state.filter
+                    && lparam.0 != 0
+                {
+                    install_filter(lparam, filter);
+                }
+            }
             other => out!("  cb message {other} lparam 0x{:X}", lparam.0),
         }
+    }
+
+    // Mechanism OK: enable OK only on an item with a file system path.
+    #[allow(unsafe_code)]
+    fn enable_ok(hwnd: HWND, pidl: *const ITEMIDLIST) {
+        let enable = !pidl.is_null() && fs_path(pidl).is_some();
+        // SAFETY: `hwnd` is the dialog; the message takes no pointers.
+        let result =
+            unsafe { SendMessageW(hwnd, BFFM_ENABLEOK, None, Some(LPARAM(isize::from(enable)))) };
+        out!(
+            "  cb   SendMessageW(BFFM_ENABLEOK, wParam 0, lParam {}) = {}",
+            u8::from(enable),
+            result.0
+        );
+    }
+
+    // Mechanism FILTER: hand our filter to the dialog's filter site.
+    #[allow(unsafe_code)]
+    fn install_filter(lparam: LPARAM, filter: &IFolderFilter) {
+        let raw = lparam.0 as *mut c_void;
+        // SAFETY: the dialog passes a valid `IUnknown`, borrowed for the
+        // duration of the callback.
+        let Some(unknown) = (unsafe { IUnknown::from_raw_borrowed(&raw) }) else {
+            return;
+        };
+        let site = match unknown.cast::<IFolderFilterSite>() {
+            Ok(site) => {
+                out!("  cb   QueryInterface(IFolderFilterSite) = {}", hr(S_OK));
+                site
+            }
+            Err(e) => {
+                out!(
+                    "  cb   QueryInterface(IFolderFilterSite) FAILED {}",
+                    err(&e)
+                );
+                return;
+            }
+        };
+        // SAFETY: `filter` is a live COM object; the site takes its own reference.
+        let result = unsafe { site.SetFilter(filter) };
+        let text = match result {
+            Ok(()) => hr(S_OK),
+            Err(e) => err(&e),
+        };
+        out!("  cb   IFolderFilterSite::SetFilter = {text}");
+    }
+
+    // ------------------------------------------------------------------ filter
+
+    // Hand-written rather than with `windows_core::implement`, whose expansion
+    // trips this workspace's `unsafe_code` and pedantic clippy lints.
+    #[repr(C)]
+    struct TreeFilter {
+        vtable: *const IFolderFilter_Vtbl,
+        refs: AtomicU32,
+    }
+
+    static TREE_FILTER_VTABLE: IFolderFilter_Vtbl = IFolderFilter_Vtbl {
+        base__: IUnknown_Vtbl {
+            QueryInterface: filter_query_interface,
+            AddRef: filter_add_ref,
+            Release: filter_release,
+        },
+        ShouldShow: filter_should_show,
+        GetEnumFlags: filter_get_enum_flags,
+    };
+
+    #[allow(unsafe_code)]
+    fn new_tree_filter() -> IFolderFilter {
+        let object = Box::into_raw(Box::new(TreeFilter {
+            vtable: &raw const TREE_FILTER_VTABLE,
+            refs: AtomicU32::new(1),
+        }));
+        // SAFETY: `object` starts with the vtable pointer of `IFolderFilter`,
+        // and its one reference passes to the interface returned.
+        unsafe { IFolderFilter::from_raw(object.cast()) }
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn filter_query_interface(
+        this: *mut c_void,
+        iid: *const GUID,
+        out: *mut *mut c_void,
+    ) -> HRESULT {
+        if out.is_null() {
+            return E_POINTER;
+        }
+        // SAFETY: the caller passes a valid interface id.
+        let iid = unsafe { &*iid };
+        if *iid == IUnknown::IID || *iid == IFolderFilter::IID {
+            // SAFETY: `this` is a live `TreeFilter`, and `out` is writable.
+            unsafe {
+                filter_add_ref(this);
+                out.write(this);
+            }
+            S_OK
+        } else {
+            // SAFETY: `out` is writable.
+            unsafe { out.write(std::ptr::null_mut()) };
+            E_NOINTERFACE
+        }
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn filter_add_ref(this: *mut c_void) -> u32 {
+        // SAFETY: `this` is a live `TreeFilter`.
+        let filter = unsafe { &*this.cast::<TreeFilter>() };
+        filter.refs.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn filter_release(this: *mut c_void) -> u32 {
+        let object = this.cast::<TreeFilter>();
+        // SAFETY: `this` is a live `TreeFilter`.
+        let left = unsafe { &*object }.refs.fetch_sub(1, Ordering::AcqRel) - 1;
+        if left == 0 {
+            // SAFETY: the last reference is gone, and the object came from
+            // `Box::into_raw` in `new_tree_filter`.
+            drop(unsafe { Box::from_raw(object) });
+        }
+        left
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn filter_should_show(
+        _this: *mut c_void,
+        psf: *mut c_void,
+        _pidl_folder: *const ITEMIDLIST,
+        pidl_item: *const ITEMIDLIST,
+    ) -> HRESULT {
+        let show = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: the dialog passes an `IShellFolder` or null, borrowed for the call.
+            let folder = unsafe { IShellFolder::from_raw_borrowed(&psf) };
+            should_show(folder, pidl_item)
+        }))
+        .unwrap_or_else(|_| {
+            out!("  filter ShouldShow: PANIC caught; show");
+            true
+        });
+        // S_FALSE hides the item.
+        if show { S_OK } else { S_FALSE }
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn filter_get_enum_flags(
+        _this: *mut c_void,
+        _psf: *mut c_void,
+        _pidl_folder: *const ITEMIDLIST,
+        _hwnd: *mut HWND,
+        flags: *mut u32,
+    ) -> HRESULT {
+        if std::panic::catch_unwind(|| report_enum_flags(flags)).is_err() {
+            out!("  filter GetEnumFlags: PANIC caught");
+        }
+        S_OK
+    }
+
+    #[allow(unsafe_code)]
+    fn report_enum_flags(flags: *mut u32) {
+        if flags.is_null() {
+            out!("  filter GetEnumFlags: flags pointer NULL");
+            return;
+        }
+        // SAFETY: the dialog passes a valid pointer to the flags it will use.
+        let value = unsafe { flags.read() };
+        out!("  filter GetEnumFlags: flags 0x{value:X} (left as given)");
+    }
+
+    #[allow(unsafe_code)]
+    fn item_name(
+        folder: &IShellFolder,
+        item: *const ITEMIDLIST,
+        flags: SHGDNF,
+    ) -> Result<String, String> {
+        let mut strret = STRRET::default();
+        // SAFETY: `item` is a child of `folder`, valid during the call.
+        unsafe { folder.GetDisplayNameOf(item, flags, &raw mut strret) }.map_err(|e| err(&e))?;
+        let mut name = PWSTR::null();
+        // SAFETY: `strret` was filled by the folder for `item`; the function
+        // frees what it holds and returns a string freed by `take_pwstr`.
+        unsafe { StrRetToStrW(&raw mut strret, Some(item), &raw mut name) }.map_err(|e| err(&e))?;
+        Ok(take_pwstr(name))
+    }
+
+    #[allow(unsafe_code)]
+    fn should_show(folder: Option<&IShellFolder>, item: *const ITEMIDLIST) -> bool {
+        let Some(folder) = folder else {
+            out!("  filter ShouldShow: no folder; show");
+            return true;
+        };
+        if item.is_null() {
+            out!("  filter ShouldShow: NULL item; show");
+            return true;
+        }
+        let display = item_name(folder, item, SHGDN_NORMAL);
+        let parsing = item_name(folder, item, SHGDN_FORPARSING);
+        let mut attrs = SFGAO_FILESYSANCESTOR.0 | SFGAO_FILESYSTEM.0;
+        // SAFETY: `item` is a child of `folder`, and `attrs` is writable.
+        let attrs = unsafe { folder.GetAttributesOf(&[item], &raw mut attrs) }.map(|()| attrs);
+        let linux = format!("::{LINUX_CLSID}");
+        let (show, why) = match &attrs {
+            Err(_) => (true, "attributes failed"),
+            Ok(a) if a & (SFGAO_FILESYSANCESTOR.0 | SFGAO_FILESYSTEM.0) != 0 => {
+                (true, "file system")
+            }
+            Ok(_)
+                if parsing
+                    .as_ref()
+                    .is_ok_and(|p| p.eq_ignore_ascii_case(&linux)) =>
+            {
+                (true, "Linux node")
+            }
+            Ok(_) => (false, "no file system"),
+        };
+        let attrs_text = match &attrs {
+            Ok(a) => format!("0x{a:08X} [{}]", attribute_names(*a)),
+            Err(e) => format!("FAILED {}", err(e)),
+        };
+        out!(
+            "  filter ShouldShow: name={display:?} parse={parsing:?} attrs={attrs_text} -> {} ({why})",
+            if show { "SHOW" } else { "HIDE" }
+        );
+        show
     }
 }
