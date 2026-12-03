@@ -398,6 +398,8 @@ impl PaneView {
             unwatched: pane.unwatched(),
             info: if info_uses_two_lines {
                 vec![counts, state]
+            } else if counts.is_empty() {
+                vec![state]
             } else {
                 vec![format!("{counts} | {state}")]
             },
@@ -549,36 +551,37 @@ fn size_and_modified(
 }
 
 fn counts_line(pane: &Pane) -> String {
-    let shown = Tally::of(pane.listing().visible_entries());
-    let line = format!(
-        "{} {} {} {}",
-        shown.dirs,
-        plural(shown.dirs, "dir", "dirs"),
-        shown.files,
-        plural(shown.files, "file", "files"),
-    );
+    let shown = kinds(&Tally::of(pane.listing().visible_entries()));
     let marked = Tally::of(pane.marked_entries());
+    let marked_kinds = kinds(&marked);
+    if marked_kinds.is_empty() {
+        return shown;
+    }
+    let size = if marked.files > 0 {
+        format!(" ({})", byte_count(marked.bytes))
+    } else {
+        String::new()
+    };
+    format!("{shown} | {marked_kinds} marked{size}")
+}
+
+fn kinds(tally: &Tally) -> String {
     let mut kinds = Vec::new();
-    if marked.dirs > 0 {
+    if tally.dirs > 0 {
         kinds.push(format!(
             "{} {}",
-            marked.dirs,
-            plural(marked.dirs, "dir", "dirs")
+            tally.dirs,
+            plural(tally.dirs, "dir", "dirs")
         ));
     }
-    let mut size = String::new();
-    if marked.files > 0 {
+    if tally.files > 0 {
         kinds.push(format!(
             "{} {}",
-            marked.files,
-            plural(marked.files, "file", "files")
+            tally.files,
+            plural(tally.files, "file", "files")
         ));
-        size = format!(" ({})", byte_count(marked.bytes));
     }
-    if kinds.is_empty() {
-        return line;
-    }
-    format!("{line} | {} marked{size}", kinds.join(" "))
+    kinds.join(" ")
 }
 
 fn state_line(pane: &Pane) -> String {
@@ -739,7 +742,18 @@ mod tests {
             ..file(".h")
         };
 
-        assert_eq!(counts(vec![dir("d"), hidden], &[".h"]), "1 dir 0 files");
+        assert_eq!(counts(vec![dir("d"), hidden], &[".h"]), "1 dir");
+    }
+
+    #[test]
+    fn one_line_of_info_has_no_separator_when_nothing_is_shown() {
+        let mut pane = Pane::new(Location::new(PathBuf::from("/")));
+        pane.set_directory(directory(None, Vec::new()));
+
+        assert_eq!(
+            PaneView::from_pane(&pane, true, false).info,
+            ["sort: name | hidden: off"]
+        );
     }
 
     #[test]
@@ -796,7 +810,7 @@ mod tests {
     fn marks_show_the_size_of_a_file_even_when_it_is_zero() {
         assert_eq!(
             counts(vec![link("broken", None)], &["broken"]),
-            "0 dirs 1 file | 1 file marked (0 bytes)"
+            "1 file | 1 file marked (0 bytes)"
         );
     }
 
