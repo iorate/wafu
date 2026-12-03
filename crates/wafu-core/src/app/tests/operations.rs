@@ -777,12 +777,11 @@ fn calculate_size_starts_at_once_and_logs_the_total_without_reading_again() {
         files: 1,
         directories: 0,
         bytes: 1234,
-        unreadable: 0,
     });
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Size of a in {}: 1,234 bytes (1.3KB), 0 directories, 1 file",
+            "Size of a in {}: 1,234 bytes (1.3KB) in 0 directories and 1 file",
             shown_place(LEFT)
         ))
     );
@@ -815,12 +814,11 @@ fn calculate_size_on_disk_starts_at_once_and_logs_the_total_without_reading_agai
         files: 1,
         directories: 0,
         bytes: 4096,
-        unreadable: 0,
     });
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Size on disk of a in {}: 4,096 bytes (4.0KB), 0 directories, 1 file",
+            "Size on disk of a in {}: 4,096 bytes (4.0KB) in 0 directories and 1 file",
             shown_place(LEFT)
         ))
     );

@@ -613,11 +613,10 @@ impl Worker<'_> {
             files: total.files,
             directories: total.directories,
             bytes: total.bytes,
-            unreadable: total.unreadable,
         }
     }
 
-    // Unlike the other operations, an entry that cannot be read is counted
+    // Unlike the other operations, an entry that cannot be read is reported
     // and passed over, since a total with a few entries left out is still
     // worth having. Only a cancellation stops the walk.
     fn measure(
@@ -628,9 +627,12 @@ impl Worker<'_> {
         total: &mut SizeTotal,
     ) -> Result<(), Stop> {
         self.begin(path)?;
-        let Ok(size) = size else {
-            total.unreadable += 1;
-            return Ok(());
+        let size = match size {
+            Ok(size) => size,
+            Err(error) => {
+                self.report_unreadable(path, &error);
+                return Ok(());
+            }
         };
         if size.link {
             return Ok(());
@@ -653,19 +655,31 @@ impl Worker<'_> {
         }
         // Collected before going down, so that a deep tree holds one
         // directory open at a time instead of one per level.
-        let Ok(entries) = sizes_in(path) else {
-            total.unreadable += 1;
-            return Ok(());
+        let entries = match sizes_in(path) {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.report_unreadable(path, &error);
+                return Ok(());
+            }
         };
         self.done += 1;
         total.directories += 1;
         for entry in entries {
             match entry {
                 Ok((path, size)) => self.measure(&path, size, on_disk, total)?,
-                Err(_) => total.unreadable += 1,
+                // The entry has no name to report, so its directory stands
+                // for it.
+                Err(error) => self.report_unreadable(path, &error),
             }
         }
         Ok(())
+    }
+
+    fn report_unreadable(&self, path: &Path, error: &io::Error) {
+        (self.report)(OperationEvent::Unreadable {
+            path: path.to_path_buf(),
+            error: IoError::new(error.to_string()),
+        });
     }
 
     // The start of every item: a chance to stop, and a progress report.
@@ -702,7 +716,6 @@ struct SizeTotal {
     files: usize,
     directories: usize,
     bytes: u64,
-    unreadable: usize,
     hard_links: HashSet<(u64, u64)>,
 }
 
@@ -2060,7 +2073,6 @@ mod tests {
                 files: 3,
                 directories: 2,
                 bytes: 6,
-                unreadable: 0,
             }
         );
         assert!(
@@ -2071,11 +2083,11 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_target_is_counted_as_unreadable_and_the_rest_measured() {
+    fn a_missing_target_is_reported_as_unreadable_and_the_rest_measured() {
         let dir = TempDir::new().unwrap();
         fs::write(dir.path().join("a"), b"abc").unwrap();
 
-        let (outcome, _, _) = run(
+        let (outcome, _, events) = run(
             &calculate(&[dir.path().join("missing"), dir.path().join("a")]),
             [],
         );
@@ -2086,14 +2098,14 @@ mod tests {
                 files: 1,
                 directories: 0,
                 bytes: 3,
-                unreadable: 1,
             }
         );
+        assert_eq!(unreadable(&events), [dir.path().join("missing")]);
     }
 
     #[cfg(unix)]
     #[test]
-    fn an_unreadable_directory_is_counted_and_passed_over() {
+    fn an_unreadable_directory_is_reported_and_passed_over() {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = TempDir::new().unwrap();
@@ -2105,7 +2117,7 @@ mod tests {
         // A user who can read it anyway (root) has nothing to check.
         let readable = fs::read_dir(&locked).is_ok();
 
-        let (outcome, _, _) = run(&calculate(&[locked.clone(), dir.path().join("b")]), []);
+        let (outcome, _, events) = run(&calculate(&[locked.clone(), dir.path().join("b")]), []);
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
 
         if readable {
@@ -2117,9 +2129,9 @@ mod tests {
                 files: 1,
                 directories: 0,
                 bytes: 1,
-                unreadable: 1,
             }
         );
+        assert_eq!(unreadable(&events), [locked]);
     }
 
     #[test]
@@ -2147,7 +2159,6 @@ mod tests {
                 files: 0,
                 directories: 1,
                 bytes: 0,
-                unreadable: 0,
             }
         );
     }
@@ -2173,7 +2184,6 @@ mod tests {
                 files: 0,
                 directories: 1,
                 bytes: 0,
-                unreadable: 0,
             }
         );
     }
@@ -2222,7 +2232,6 @@ mod tests {
                 files: 2000,
                 directories: 1,
                 bytes: 0,
-                unreadable: 0,
             }
         );
     }
@@ -2251,7 +2260,6 @@ mod tests {
                 files: 2,
                 directories: 2,
                 bytes,
-                unreadable: 0,
             }
         );
     }
@@ -2297,7 +2305,6 @@ mod tests {
                 files: 3,
                 directories: 1,
                 bytes,
-                unreadable: 0,
             }
         );
         assert_eq!(
@@ -2306,7 +2313,6 @@ mod tests {
                 files: 2,
                 directories: 1,
                 bytes: 140_000,
-                unreadable: 0,
             }
         );
     }
@@ -2410,6 +2416,16 @@ mod tests {
             dest: None,
             output: None,
         }
+    }
+
+    fn unreadable(events: &[OperationEvent]) -> Vec<PathBuf> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                OperationEvent::Unreadable { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     fn calculate_on_disk(sources: &[PathBuf]) -> OperationSpec {
