@@ -12,7 +12,7 @@ use crate::external::{CommandLine, Expansion};
 use crate::filter::Filter;
 use crate::location::Location;
 use crate::operation::{
-    FindQuery, OperationEvent, OperationKind, OperationSpec, Outcome, Reply, Sources,
+    EntryFate, FindQuery, OperationEvent, OperationKind, OperationSpec, Outcome, Reply, Sources,
 };
 use crate::popup::Popup;
 use crate::test_support::{
@@ -195,7 +195,7 @@ fn finished_items_lose_their_marks_and_skipped_ones_keep_them() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Copied 1 of 2 items (a) from {} to {}",
+            "Copied a from {} to {}",
             shown_place(LEFT),
             shown_place(RIGHT)
         ))
@@ -221,6 +221,30 @@ fn finished_items_lose_their_marks_and_skipped_ones_keep_them() {
         harness.take_effects().as_slice(),
         [Effect::SaveState(_), Effect::Quit]
     ));
+}
+
+#[test]
+fn an_item_partly_done_keeps_its_mark_and_is_summed_up_with_what_was_skipped() {
+    let mut harness = copying();
+
+    harness.operation(OperationEvent::Entry {
+        item: 0,
+        path: Path::new("a").join("x"),
+        dest: PathBuf::from(RIGHT),
+        fate: EntryFate::Skipped,
+    });
+    harness.operation(OperationEvent::ItemPartly { index: 0 });
+    harness.finish(Outcome::Completed);
+
+    assert_eq!(harness.marks(Side::Left), ["a", "c"]);
+    assert_eq!(
+        harness.log().last().cloned(),
+        Some(format!(
+            "Copied a from {} to {} (1 skipped)",
+            shown_place(LEFT),
+            shown_place(RIGHT)
+        ))
+    );
 }
 
 #[test]
@@ -693,7 +717,7 @@ fn delete_counts_several_targets_and_enter_confirms() {
     harness.finish(Outcome::Completed);
     assert_eq!(
         harness.log().last().cloned(),
-        Some(format!("Deleted 2 items (a, b) from {}", shown_place(LEFT)))
+        Some(format!("Deleted a, b from {}", shown_place(LEFT)))
     );
     assert!(matches!(
         harness.take_effects().as_slice(),
@@ -2377,11 +2401,11 @@ fn clipboard_copies_are_logged_with_what_was_copied_and_where_it_is() {
     for (key, line) in [
         (
             "F2",
-            format!("Copied the names of 2 items (a, b) in {place} to the clipboard"),
+            format!("Copied the names of a, b in {place} to the clipboard"),
         ),
         (
             "F3",
-            format!("Copied the paths of 2 items (a, b) in {place} to the clipboard"),
+            format!("Copied the paths of a, b in {place} to the clipboard"),
         ),
     ] {
         harness.press(key);
@@ -2441,9 +2465,7 @@ fn copy_files_takes_the_marks_and_keeps_them() {
     harness.send(Msg::Io(IoEvent::ClipboardFilesSet { paths, error: None }));
     assert_eq!(
         harness.log(),
-        [format!(
-            "Copied 2 items (a, c) from {LEFT} to the clipboard"
-        )]
+        [format!("Copied a, c from {LEFT} to the clipboard")]
     );
     assert_eq!(harness.marks(Side::Left), ["a", "c"]);
 }
@@ -2571,7 +2593,7 @@ fn drag_on_windows_refuses_a_name_ending_with_a_dot() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot drag: notes. in {WIN_LEFT} ends with a dot or a space, \
+            "Cannot drag: notes. in {WIN_LEFT} has a name that ends with a dot or a space, \
              which Windows does not allow"
         )]
     );
@@ -2599,7 +2621,7 @@ fn a_failed_drag_is_logged_with_its_target_and_a_finished_one_is_not() {
         harness.log(),
         [
             format!("Cannot drag a from {WIN_LEFT}: busy"),
-            format!("Cannot drag 2 items (a, b) from {WIN_LEFT}: busy"),
+            format!("Cannot drag a, b from {WIN_LEFT}: busy"),
         ]
     );
 }
@@ -2650,10 +2672,7 @@ fn a_paste_keeps_the_marks_of_the_pane_and_reads_again_only_where_it_pasted() {
     harness.finish(Outcome::Completed);
 
     assert_eq!(harness.marks(Side::Left), ["a"]);
-    assert_eq!(
-        harness.log(),
-        [format!("Pasted 1 of 2 items (a) from {RIGHT} to {LEFT}")]
-    );
+    assert_eq!(harness.log(), [format!("Pasted a from {RIGHT} to {LEFT}")]);
     assert!(matches!(
         harness.take_effects().as_slice(),
         [Effect::ReadDir {
@@ -2844,7 +2863,7 @@ fn copy_files_on_windows_refuses_a_name_ending_with_a_dot() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot run copy_files: notes. in {WIN_LEFT} ends with a dot or a space, \
+            "Cannot run copy_files: notes. in {WIN_LEFT} has a name that ends with a dot or a space, \
              which Windows does not allow"
         ))
     );
@@ -2862,7 +2881,7 @@ fn delete_on_windows_refuses_a_name_ending_with_a_dot() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot run delete: notes. in {WIN_LEFT} ends with a dot or a space, \
+            "Cannot run delete: notes. in {WIN_LEFT} has a name that ends with a dot or a space, \
              which Windows does not allow"
         ))
     );
@@ -2883,7 +2902,7 @@ fn such_names_among_the_marks_refuse_the_whole_command_and_are_all_named() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot run trash: 2 items (b., c.) in {WIN_LEFT} end with a dot or a space, \
+            "Cannot run trash: b., c. in {WIN_LEFT} have names that end with a dot or a space, \
              which Windows does not allow"
         )]
     );
@@ -2911,7 +2930,7 @@ fn shell_menu_refuses_a_name_ending_with_a_dot() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot run shell_menu: notes. in {WIN_LEFT} ends with a dot or a space, \
+            "Cannot run shell_menu: notes. in {WIN_LEFT} has a name that ends with a dot or a space, \
              which Windows does not allow"
         )]
     );
@@ -2962,7 +2981,7 @@ fn a_command_line_with_paths_refuses_a_name_ending_with_a_dot() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot run run_command_line: notes. in {WIN_LEFT} ends with a dot or a space, \
+            "Cannot run run_command_line: notes. in {WIN_LEFT} has a name that ends with a dot or a space, \
              which Windows does not allow"
         )]
     );

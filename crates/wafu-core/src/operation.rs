@@ -117,9 +117,9 @@ pub enum OperationEvent {
     ItemDone {
         index: usize,
     },
-    /// Something under `sources[index]` was handled, but not all of it, by
-    /// the time the operation left it. Making directories alone does not
-    /// count.
+    /// The operation got to the end of `sources[index]` and handled
+    /// something under it, but not all of it. Making directories alone does
+    /// not count. Not reported for the item an operation stops in.
     ItemPartly {
         index: usize,
     },
@@ -337,10 +337,9 @@ pub(crate) struct OperationLog {
     output: Option<PathBuf>,
     pattern: Option<String>,
     done: Vec<bool>,
-    partly: Vec<bool>,
     written: Option<(PathBuf, bool)>,
-    unreadable: usize,
-    unwritable: usize,
+    // The `Skipped` lines logged.
+    skipped: usize,
     // The old name of the item a failed rename left under a temporary name,
     // and that name.
     left: Option<(String, String)>,
@@ -359,14 +358,12 @@ impl OperationLog {
             from,
             dest,
             done: vec![false; names.len()],
-            partly: vec![false; names.len()],
             names,
             pasted: None,
             output: None,
             pattern: None,
             written: None,
-            unreadable: 0,
-            unwritable: 0,
+            skipped: 0,
             left: None,
             temp: None,
         }
@@ -398,24 +395,19 @@ impl OperationLog {
 
     pub(crate) fn record(&mut self, event: &OperationEvent) {
         match event {
-            OperationEvent::ItemDone { index } => {
+            OperationEvent::ItemDone { index } | OperationEvent::ItemPartly { index } => {
                 if let Some(done) = self.done.get_mut(*index) {
                     *done = true;
-                }
-            }
-            OperationEvent::ItemPartly { index } => {
-                if let Some(partly) = self.partly.get_mut(*index) {
-                    *partly = true;
                 }
             }
             OperationEvent::Output { path, replace } => {
                 self.written = Some((path.clone(), *replace));
             }
-            OperationEvent::Unreadable { .. } => self.unreadable += 1,
-            OperationEvent::Entry {
-                fate: EntryFate::Unwritable(_),
+            OperationEvent::Unreadable { .. }
+            | OperationEvent::Entry {
+                fate: EntryFate::Skipped | EntryFate::Unwritable(_),
                 ..
-            } => self.unwritable += 1,
+            } => self.skipped += 1,
             OperationEvent::Progress { .. }
             | OperationEvent::Entry { .. }
             | OperationEvent::CycleBroken { .. }
@@ -427,7 +419,7 @@ impl OperationLog {
     }
 
     pub(crate) fn wrote_all(&self) -> bool {
-        self.unwritable == 0
+        self.skipped == 0
     }
 
     pub(crate) fn entry_line(&self, event: &OperationEvent) -> Option<String> {
@@ -520,16 +512,17 @@ impl OperationLog {
                 let past = self.words().1;
                 let whereabouts = self.whereabouts(place);
                 lines.extend(reason);
-                let done = pick(&names, &self.done);
+                let done: Vec<_> = names
+                    .iter()
+                    .zip(&self.done)
+                    .filter_map(|(name, &done)| done.then_some(name))
+                    .collect();
                 if !done.is_empty() {
-                    let subject = Subject::of(&done, names.len());
-                    lines.push(format!("{past} {subject}{whereabouts}"));
-                }
-                let partly = pick(&names, &self.partly);
-                if !partly.is_empty() {
-                    let past = past.to_lowercase();
-                    let subject = Subject::all(&partly);
-                    lines.push(format!("Partly {past} {subject}{whereabouts}"));
+                    lines.push(format!(
+                        "{past} {}{whereabouts}{}",
+                        Subject(&done),
+                        self.skipped_note()
+                    ));
                 }
             }
         }
@@ -549,7 +542,7 @@ impl OperationLog {
                     return Some(self.temp_failure(temp, on, *at_destination, error));
                 }
                 let (subject, whereabouts) = match on {
-                    FailedOn::Whole => (Subject::all(names).to_string(), self.whereabouts(place)),
+                    FailedOn::Whole => (Subject(names).to_string(), self.whereabouts(place)),
                     FailedOn::Item(index) => (
                         names.get(*index).cloned().unwrap_or_default(),
                         self.whereabouts(place),
@@ -577,8 +570,8 @@ impl OperationLog {
                 format!(
                     "Cannot {}: {} {} skipped",
                     self.temp_head(temp),
-                    self.unwritable,
-                    plural(self.unwritable, "entry was", "entries were")
+                    self.skipped,
+                    plural(self.skipped, "entry was", "entries were")
                 )
             }),
             Outcome::Found { .. } | Outcome::Measured { .. } => None,
@@ -703,7 +696,7 @@ impl OperationLog {
         if let TempUse::Start(name) = temp {
             return format!(
                 "start {name} on {} in {}",
-                Subject::all(self.names.as_slice()),
+                Subject(self.names.as_slice()),
                 self.from
             );
         }
@@ -712,7 +705,7 @@ impl OperationLog {
             .iter()
             .map(|name| self.from.child_display(OsStr::new(name)))
             .collect();
-        format!("{} {}", self.words().0, Subject::all(paths.as_slice()))
+        format!("{} {}", self.words().0, Subject(paths.as_slice()))
     }
 
     fn temp_failure(
@@ -743,7 +736,7 @@ impl OperationLog {
     }
 
     fn compressed_lines(&self, lines: &mut Vec<String>) {
-        let subject = Subject::all(self.names.as_slice());
+        let subject = Subject(self.names.as_slice());
         let whereabouts = self.whereabouts(Some(&self.from.to_string()));
         let Some((path, replace)) = &self.written else {
             lines.push(format!("Skipped {subject}{whereabouts}: already exists"));
@@ -761,19 +754,25 @@ impl OperationLog {
         } else {
             "Size"
         };
-        let skipped = if self.unreadable > 0 {
-            format!(" ({} skipped)", self.unreadable)
-        } else {
-            String::new()
-        };
         format!(
-            "{size} of {} in {}: {} in {directories} {} and {files} {}{skipped}",
-            Subject::all(self.names.as_slice()),
+            "{size} of {} in {}: {} in {directories} {} and {files} {}{}",
+            Subject(self.names.as_slice()),
             self.from,
             byte_size(bytes),
             plural(directories, "directory", "directories"),
             plural(files, "file", "files"),
+            self.skipped_note()
         )
+    }
+
+    // The `Skipped` lines may be far above the line that sums the operation
+    // up, which has to say by itself that something was left out.
+    fn skipped_note(&self) -> String {
+        if self.skipped > 0 {
+            format!(" ({} skipped)", self.skipped)
+        } else {
+            String::new()
+        }
     }
 }
 
@@ -786,61 +785,25 @@ pub(crate) enum TempUse {
     Start(String),
 }
 
-pub(crate) struct Subject<'a, T> {
-    items: &'a [T],
-    // How many items were chosen, when `items` are some of them.
-    of: usize,
-}
-
-impl<'a, T> Subject<'a, T> {
-    pub(crate) fn all(items: &'a [T]) -> Self {
-        Self {
-            items,
-            of: items.len(),
-        }
-    }
-
-    pub(crate) fn of(items: &'a [T], of: usize) -> Self {
-        Self { items, of }
-    }
-}
+pub(crate) struct Subject<'a, T>(pub(crate) &'a [T]);
 
 impl<T: fmt::Display> fmt::Display for Subject<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let count = self.items.len();
-        if let [item] = self.items
-            && self.of <= 1
-        {
-            return write!(f, "{item}");
-        }
-        if count < self.of {
-            write!(f, "{count} of {} items (", self.of)?;
-        } else {
-            write!(f, "{count} items (")?;
-        }
-        for (index, item) in self.items.iter().take(ITEM_LIMIT).enumerate() {
+        for (index, item) in self.0.iter().take(ITEM_LIMIT).enumerate() {
             if index > 0 {
                 f.write_str(", ")?;
             }
             write!(f, "{item}")?;
         }
-        if count > ITEM_LIMIT {
-            write!(f, ", and {} more", count - ITEM_LIMIT)?;
+        if self.0.len() > ITEM_LIMIT {
+            write!(f, ", and {} more", self.0.len() - ITEM_LIMIT)?;
         }
-        f.write_str(")")
+        Ok(())
     }
 }
 
 pub(crate) fn plural(count: usize, one: &'static str, many: &'static str) -> &'static str {
     if count == 1 { one } else { many }
-}
-
-fn pick<'a>(names: &'a [String], flags: &[bool]) -> Vec<&'a String> {
-    names
-        .iter()
-        .zip(flags)
-        .filter_map(|(name, &flag)| flag.then_some(name))
-        .collect()
 }
 
 // Swaps the name as text, which keeps the separators the path came with:
@@ -857,39 +820,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_subject_names_one_item_and_lists_several_up_to_the_limit() {
+    fn a_subject_lists_the_items_up_to_the_limit() {
         let names: Vec<String> = (1..=7).map(|n| format!("f{n}")).collect();
 
-        assert_eq!(Subject::all(&names[..1]).to_string(), "f1");
-        assert_eq!(Subject::all(&names[..2]).to_string(), "2 items (f1, f2)");
+        assert_eq!(Subject(&names[..1]).to_string(), "f1");
+        assert_eq!(Subject(&names[..2]).to_string(), "f1, f2");
+        assert_eq!(Subject(&names[..5]).to_string(), "f1, f2, f3, f4, f5");
         assert_eq!(
-            Subject::all(&names[..5]).to_string(),
-            "5 items (f1, f2, f3, f4, f5)"
+            Subject(&names[..6]).to_string(),
+            "f1, f2, f3, f4, f5, and 1 more"
         );
         assert_eq!(
-            Subject::all(&names[..6]).to_string(),
-            "6 items (f1, f2, f3, f4, f5, and 1 more)"
+            Subject(names.as_slice()).to_string(),
+            "f1, f2, f3, f4, f5, and 2 more"
         );
-        assert_eq!(
-            Subject::all(names.as_slice()).to_string(),
-            "7 items (f1, f2, f3, f4, f5, and 2 more)"
-        );
-    }
-
-    #[test]
-    fn a_subject_of_some_of_the_items_says_how_many_were_chosen() {
-        let names: Vec<String> = (1..=7).map(|n| format!("f{n}")).collect();
-
-        assert_eq!(Subject::of(&names[..1], 3).to_string(), "1 of 3 items (f1)");
-        assert_eq!(
-            Subject::of(&names[..2], 5).to_string(),
-            "2 of 5 items (f1, f2)"
-        );
-        assert_eq!(
-            Subject::of(&names[..6], 20).to_string(),
-            "6 of 20 items (f1, f2, f3, f4, f5, and 1 more)"
-        );
-        assert_eq!(Subject::of(&names[..1], 1).to_string(), "f1");
     }
 
     #[test]
@@ -931,10 +875,7 @@ mod tests {
     fn items_not_done_are_left_out_of_the_summary() {
         let log = done(log(OperationKind::Move, &["a", "b", "c"]), &[0, 2]);
 
-        assert_eq!(
-            log.lines(&Outcome::Completed),
-            ["Moved 2 of 3 items (a, c) from /s to /d"]
-        );
+        assert_eq!(log.lines(&Outcome::Completed), ["Moved a, c from /s to /d"]);
     }
 
     #[test]
@@ -945,24 +886,26 @@ mod tests {
     }
 
     #[test]
-    fn items_partly_done_follow_the_summary() {
+    fn the_summary_takes_in_items_partly_done_and_counts_the_skipped_lines() {
         let mut log = done(log(OperationKind::Move, &["a", "b", "c", "d"]), &[0]);
         log.record(&OperationEvent::ItemPartly { index: 1 });
-        log.record(&OperationEvent::ItemPartly { index: 3 });
+        log.record(&entry("b/x", "/d", EntryFate::Skipped));
+        log.record(&entry(
+            "c/y",
+            "/d",
+            EntryFate::Unwritable(IoError::new("unsafe")),
+        ));
+        log.record(&entry("b/z", "/d", EntryFate::Replaced));
 
         assert_eq!(
             log.lines(&Outcome::Completed),
-            [
-                "Moved 1 of 4 items (a) from /s to /d",
-                "Partly moved 2 items (b, d) from /s to /d",
-            ]
+            ["Moved a, b from /s to /d (2 skipped)"]
         );
     }
 
     #[test]
     fn a_stop_is_said_before_what_was_done() {
-        let mut log = done(log(OperationKind::Copy, &["a", "b", "c"]), &[0]);
-        log.record(&OperationEvent::ItemPartly { index: 1 });
+        let log = done(log(OperationKind::Copy, &["a", "b", "c"]), &[0]);
         let failed = failed_entry(1, &Path::new("b").join("x"), false);
 
         assert_eq!(
@@ -973,17 +916,12 @@ mod tests {
                     Path::new("b").join("x").display()
                 )
                 .as_str(),
-                "Copied 1 of 3 items (a) from /s to /d",
-                "Partly copied b from /s to /d",
+                "Copied a from /s to /d",
             ]
         );
         assert_eq!(
             log.lines(&Outcome::Cancelled),
-            [
-                "Copy cancelled",
-                "Copied 1 of 3 items (a) from /s to /d",
-                "Partly copied b from /s to /d",
-            ]
+            ["Copy cancelled", "Copied a from /s to /d"]
         );
     }
 
@@ -1031,7 +969,7 @@ mod tests {
 
         assert_eq!(
             from_archive.lines(&failed(FailedOn::Whole)),
-            ["Cannot copy 2 items (b.txt, sub) from a.zip:/dir to /d: broken"]
+            ["Cannot copy b.txt, sub from a.zip:/dir to /d: broken"]
         );
         assert_eq!(
             from_archive.lines(&failed(FailedOn::Item(1))),
@@ -1101,11 +1039,11 @@ mod tests {
 
         assert_eq!(
             paste(&["/a/x", "/a/y"]).lines(&Outcome::Completed),
-            ["Pasted 2 items (x, y) from /a to /d"]
+            ["Pasted x, y from /a to /d"]
         );
         assert_eq!(
             paste(&["/a/x", "/b/y"]).lines(&Outcome::Completed),
-            ["Pasted 2 items (/a/x, /b/y) to /d"]
+            ["Pasted /a/x, /b/y to /d"]
         );
         assert_eq!(
             paste(&["/a/x"]).lines(&Outcome::Cancelled)[0],
@@ -1219,22 +1157,22 @@ mod tests {
 
         assert_eq!(
             compress(Some(("/d/out.zip", false))).lines(&Outcome::Completed),
-            ["Compressed 2 items (a, b) from /s to /d/out.zip"]
+            ["Compressed a, b from /s to /d/out.zip"]
         );
         assert_eq!(
             compress(Some(("/d/out (2).zip", false))).lines(&Outcome::Completed),
-            ["Compressed 2 items (a, b) from /s to /d/out (2).zip"]
+            ["Compressed a, b from /s to /d/out (2).zip"]
         );
         assert_eq!(
             compress(Some(("/d/out.zip", true))).lines(&Outcome::Completed),
             [
                 "Replaced /d/out.zip",
-                "Compressed 2 items (a, b) from /s to /d/out.zip",
+                "Compressed a, b from /s to /d/out.zip",
             ]
         );
         assert_eq!(
             compress(None).lines(&Outcome::Completed),
-            ["Skipped 2 items (a, b) from /s to /d/out.zip: already exists"]
+            ["Skipped a, b from /s to /d/out.zip: already exists"]
         );
     }
 
@@ -1268,11 +1206,11 @@ mod tests {
 
         assert_eq!(
             compress(Some("/d/out (2).zip")).lines(&output),
-            ["Cannot compress 2 items (a, b) from /s to /d/out (2).zip: full at the destination"]
+            ["Cannot compress a, b from /s to /d/out (2).zip: full at the destination"]
         );
         assert_eq!(
             compress(None).lines(&output),
-            ["Cannot compress 2 items (a, b) from /s to /d/out.zip: full at the destination"]
+            ["Cannot compress a, b from /s to /d/out.zip: full at the destination"]
         );
         assert_eq!(
             compress(Some("/d/out (2).zip")).lines(&source),
@@ -1299,13 +1237,11 @@ mod tests {
 
         assert_eq!(
             measured(OperationKind::CalculateSize, 0, 2, 1024, 0),
-            ["Size of 2 items (a, b) in /s: 1,024 bytes (1.0KB) in 2 directories and 0 files"]
+            ["Size of a, b in /s: 1,024 bytes (1.0KB) in 2 directories and 0 files"]
         );
         assert_eq!(
             measured(OperationKind::CalculateSizeOnDisk, 1, 1, 1023, 3),
-            [
-                "Size on disk of 2 items (a, b) in /s: 1,023 bytes in 1 directory and 1 file (3 skipped)"
-            ]
+            ["Size on disk of a, b in /s: 1,023 bytes in 1 directory and 1 file (3 skipped)"]
         );
     }
 
@@ -1364,16 +1300,16 @@ mod tests {
         assert_eq!(
             two.lines(&failed(entry("b.txt"), true)),
             [
-                "Cannot start $term on 2 items (b.txt, c.txt) in a.zip:/dir: b.txt: full in the temporary directory"
+                "Cannot start $term on b.txt, c.txt in a.zip:/dir: b.txt: full in the temporary directory"
             ]
         );
         assert_eq!(
             two.lines(&failed(FailedOn::Item(1), false)),
-            ["Cannot start $term on 2 items (b.txt, c.txt) in a.zip:/dir: c.txt: full"]
+            ["Cannot start $term on b.txt, c.txt in a.zip:/dir: c.txt: full"]
         );
         assert_eq!(
             two.lines(&failed(FailedOn::Whole, false)),
-            ["Cannot start $term on 2 items (b.txt, c.txt) in a.zip:/dir: full"]
+            ["Cannot start $term on b.txt, c.txt in a.zip:/dir: full"]
         );
     }
 
@@ -1396,7 +1332,7 @@ mod tests {
         );
         assert_eq!(
             two.lines(&Outcome::Completed),
-            ["Cannot start $term on 2 items (b.txt, c.txt) in a.zip:/dir: 1 entry was skipped"]
+            ["Cannot start $term on b.txt, c.txt in a.zip:/dir: 1 entry was skipped"]
         );
     }
 

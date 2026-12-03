@@ -1170,10 +1170,7 @@ fn clipboard_text(about: &ClipboardText) -> String {
         (false, _) => "names",
     };
     let names: Vec<_> = names.iter().map(|name| name.to_string_lossy()).collect();
-    format!(
-        "the {what} of {} in {location}",
-        Subject::all(names.as_slice())
-    )
+    format!("the {what} of {} in {location}", Subject(names.as_slice()))
 }
 
 // Files handed to another application, all from one directory.
@@ -1186,5 +1183,5 @@ fn files_from(paths: &[PathBuf]) -> String {
         .first()
         .and_then(|path| path.parent())
         .unwrap_or(Path::new(""));
-    format!("{} from {}", Subject::all(names.as_slice()), dir.display())
+    format!("{} from {}", Subject(names.as_slice()), dir.display())
 }

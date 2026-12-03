@@ -241,7 +241,7 @@ fn a_finished_batch_rename_lists_the_items_renamed() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Renamed 2 items (a1 \u{2192} a2, c1 \u{2192} c2) in {}",
+            "Renamed a1 \u{2192} a2, c1 \u{2192} c2 in {}",
             shown_place(LEFT)
         ))
     );

@@ -166,7 +166,7 @@ impl Worker<'_> {
                     return Err(failure(source, "unsupported operation"));
                 }
             };
-            self.item_left(index, matches!(step, Ok(true)), changed);
+            self.item_left(index, step.as_ref().ok().copied(), changed);
             step.map_err(|stop| {
                 stop.on(|failure| FailedOn::Entry {
                     item: index,
@@ -178,11 +178,14 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn item_left(&self, index: usize, complete: bool, changed: usize) {
-        if complete {
-            (self.report)(OperationEvent::ItemDone { index });
-        } else if self.changed > changed {
-            (self.report)(OperationEvent::ItemPartly { index });
+    // `complete` is `None` when the operation stopped in the item.
+    fn item_left(&self, index: usize, complete: Option<bool>, changed: usize) {
+        match complete {
+            Some(true) => (self.report)(OperationEvent::ItemDone { index }),
+            Some(false) if self.changed > changed => {
+                (self.report)(OperationEvent::ItemPartly { index });
+            }
+            _ => {}
         }
     }
 
@@ -1478,7 +1481,7 @@ mod tests {
     }
 
     #[test]
-    fn a_source_left_partway_by_a_failure_is_partly_done() {
+    fn a_source_the_operation_stops_in_is_neither_done_nor_partly_done() {
         let dir = TempDir::new().unwrap();
         let (src, dst) = two_dirs(&dir, &[], &[]);
         fs::create_dir_all(src.join("d")).unwrap();
@@ -1489,32 +1492,11 @@ mod tests {
         let (outcome, _, events) = run(&copy(&[src.join("d")], &dst), []);
 
         assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
-        assert!(events.contains(&OperationEvent::ItemPartly { index: 0 }));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_directory_left_partway_by_a_failed_delete_is_partly_done() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = TempDir::new().unwrap();
-        let d = dir.path().join("d");
-        fs::create_dir_all(d.join("sub")).unwrap();
-        fs::write(d.join("a"), b"a").unwrap();
-        fs::write(d.join("sub").join("x"), b"x").unwrap();
-        fs::set_permissions(d.join("sub"), fs::Permissions::from_mode(0o555)).unwrap();
-
-        let (outcome, _, events) = run(&delete(std::slice::from_ref(&d)), []);
-        fs::set_permissions(d.join("sub"), fs::Permissions::from_mode(0o755)).unwrap();
-
-        // A user who can delete it anyway (root) has nothing to check.
-        if !matches!(outcome, Outcome::Failed { .. }) {
-            return;
-        }
-        assert_eq!(
-            events.last(),
-            Some(&OperationEvent::ItemPartly { index: 0 })
-        );
+        assert!(dst.join("d").join("a").exists());
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            OperationEvent::ItemDone { .. } | OperationEvent::ItemPartly { .. }
+        )));
     }
 
     #[test]
