@@ -381,6 +381,9 @@ impl App {
             return;
         };
         operation.log.record(&event);
+        if let Some(line) = operation.log.entry_line(&event) {
+            self.log.push(line);
+        }
         match event {
             OperationEvent::Progress { current, done } => {
                 operation.current = Some(current);

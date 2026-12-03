@@ -327,16 +327,6 @@ impl OperationKind {
     }
 }
 
-impl EntryFate {
-    fn verb(&self) -> &'static str {
-        match self {
-            Self::Skipped | Self::Unwritable(_) => "Skipped",
-            Self::Replaced => "Replaced",
-            Self::Renamed(_) => "Renamed",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationLog {
     kind: OperationKind,
@@ -349,9 +339,7 @@ pub(crate) struct OperationLog {
     pattern: Option<String>,
     done: Vec<bool>,
     partly: Vec<bool>,
-    entries: Vec<EntryRecord>,
     written: Option<(PathBuf, bool)>,
-    unreadable: Vec<(PathBuf, IoError)>,
     // The old name of the item a failed rename left under a temporary name,
     // and that name.
     left: Option<(String, String)>,
@@ -375,9 +363,7 @@ impl OperationLog {
             pasted: None,
             output: None,
             pattern: None,
-            entries: Vec::new(),
             written: None,
-            unreadable: Vec::new(),
             left: None,
             temp: None,
         }
@@ -419,29 +405,66 @@ impl OperationLog {
                     *partly = true;
                 }
             }
-            OperationEvent::Entry {
-                item,
-                path,
-                dest,
-                fate,
-            } => self.entries.push(EntryRecord {
-                item: *item,
-                path: path.clone(),
-                dest: dest.clone(),
-                fate: fate.clone(),
-            }),
             OperationEvent::Output { path, replace } => {
                 self.written = Some((path.clone(), *replace));
             }
-            OperationEvent::Unreadable { path, error } => {
-                self.unreadable.push((path.clone(), error.clone()));
-            }
             OperationEvent::Progress { .. }
+            | OperationEvent::Entry { .. }
+            | OperationEvent::Unreadable { .. }
             | OperationEvent::CycleBroken { .. }
             | OperationEvent::Conflict { .. }
             | OperationEvent::NeedPassword { .. }
             | OperationEvent::TempDir(_)
             | OperationEvent::Finished(_) => {}
+        }
+    }
+
+    pub(crate) fn entry_line(&self, event: &OperationEvent) -> Option<String> {
+        match event {
+            OperationEvent::Entry {
+                item,
+                path,
+                dest,
+                fate,
+            } => match (self.kind, fate) {
+                (OperationKind::ExtractToTemp, EntryFate::Unwritable(error)) => {
+                    let path = self.from.child_display(path.as_os_str());
+                    Some(format!("Skipped {path}: {error}"))
+                }
+                (
+                    OperationKind::ExtractToTemp
+                    | OperationKind::Compress
+                    | OperationKind::CalculateSize
+                    | OperationKind::CalculateSizeOnDisk
+                    | OperationKind::Find,
+                    _,
+                ) => None,
+                _ => {
+                    let place = self.place();
+                    let place = place.as_deref();
+                    let from = self.entry_from(place);
+                    let path = self.entry_path(*item, path, place);
+                    let path = path.display();
+                    let to = dest.display();
+                    Some(match fate {
+                        EntryFate::Skipped => {
+                            format!("Skipped {path}{from} to {to}: already exists")
+                        }
+                        EntryFate::Unwritable(error) => {
+                            format!("Skipped {path}{from} to {to}: {error}")
+                        }
+                        EntryFate::Replaced => format!("Replaced {path}{from} to {to}"),
+                        EntryFate::Renamed(name) => format!(
+                            "Renamed {path} \u{2192} {}{from} to {to}",
+                            renamed(&path.to_string(), name)
+                        ),
+                    })
+                }
+            },
+            OperationEvent::Unreadable { path, error } => {
+                Some(format!("Skipped {}: {error}", path.display()))
+            }
+            _ => None,
         }
     }
 
@@ -462,7 +485,6 @@ impl OperationLog {
                 _,
             ) => lines.push(self.size_line(*files, *directories, *bytes, *unreadable)),
             (Outcome::Found { paths, truncated }, _) => {
-                self.unreadable_lines(&mut lines);
                 if *truncated {
                     let count = paths.len();
                     let unit = plural(count, "match", "matches");
@@ -477,12 +499,9 @@ impl OperationLog {
                 _,
                 OperationKind::Find
                 | OperationKind::CalculateSize
-                | OperationKind::CalculateSizeOnDisk,
+                | OperationKind::CalculateSizeOnDisk
+                | OperationKind::ExtractToTemp,
             ) => lines.extend(reason),
-            (_, OperationKind::ExtractToTemp) => {
-                self.temp_entry_lines(&mut lines);
-                lines.extend(reason);
-            }
             (_, OperationKind::Compress) => match reason {
                 Some(reason) => lines.push(reason),
                 None => self.compressed_lines(&mut lines),
@@ -490,7 +509,6 @@ impl OperationLog {
             _ => {
                 let past = self.words().1;
                 let whereabouts = self.whereabouts(place);
-                self.entry_lines(place, &mut lines);
                 lines.extend(reason);
                 let done = pick(&names, &self.done);
                 if !done.is_empty() {
@@ -660,34 +678,6 @@ impl OperationLog {
             .unwrap_or(Path::new(""))
     }
 
-    fn entry_lines(&self, place: Option<&str>, lines: &mut Vec<String>) {
-        let entry_from = self.entry_from(place);
-        for verb in ["Skipped", "Replaced", "Renamed"] {
-            for entry in self
-                .entries
-                .iter()
-                .filter(|entry| entry.fate.verb() == verb)
-            {
-                let path = self.entry_path(entry.item, &entry.path, place);
-                let path = path.display();
-                let to = entry.dest.display();
-                lines.push(match &entry.fate {
-                    EntryFate::Skipped => {
-                        format!("{verb} {path}{entry_from} to {to}: already exists")
-                    }
-                    EntryFate::Unwritable(error) => {
-                        format!("{verb} {path}{entry_from} to {to}: {error}")
-                    }
-                    EntryFate::Replaced => format!("{verb} {path}{entry_from} to {to}"),
-                    EntryFate::Renamed(name) => format!(
-                        "{verb} {path} \u{2192} {}{entry_from} to {to}",
-                        renamed(&path.to_string(), name)
-                    ),
-                });
-            }
-        }
-    }
-
     fn entry_path(&self, item: usize, path: &Path, place: Option<&str>) -> PathBuf {
         match (&self.pasted, place) {
             (Some(sources), None) => sources
@@ -741,15 +731,6 @@ impl OperationLog {
         format!("Cannot {}: {prefix}{error}{side}", self.temp_head(temp))
     }
 
-    fn temp_entry_lines(&self, lines: &mut Vec<String>) {
-        for entry in &self.entries {
-            if let EntryFate::Unwritable(error) = &entry.fate {
-                let path = self.from.child_display(entry.path.as_os_str());
-                lines.push(format!("Skipped {path}: {error}"));
-            }
-        }
-    }
-
     fn compressed_lines(&self, lines: &mut Vec<String>) {
         let subject = Subject::all(self.names.as_slice());
         let whereabouts = self.whereabouts(Some(&self.from.to_string()));
@@ -782,12 +763,6 @@ impl OperationLog {
             plural(directories, "directory", "directories"),
             plural(files, "file", "files"),
         )
-    }
-
-    fn unreadable_lines(&self, lines: &mut Vec<String>) {
-        for (path, error) in &self.unreadable {
-            lines.push(format!("Skipped {}: {error}", path.display()));
-        }
     }
 }
 
@@ -843,14 +818,6 @@ impl<T: fmt::Display> fmt::Display for Subject<'_, T> {
         }
         f.write_str(")")
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct EntryRecord {
-    item: usize,
-    path: PathBuf,
-    dest: PathBuf,
-    fate: EntryFate,
 }
 
 pub(crate) fn plural(count: usize, one: &'static str, many: &'static str) -> &'static str {
@@ -1147,63 +1114,61 @@ mod tests {
     }
 
     #[test]
-    fn entry_lines_come_first_by_verb_in_the_order_they_happened() {
-        let mut log = log(OperationKind::Copy, &["docs"]);
-        for (name, fate) in [
-            ("r1", EntryFate::Replaced),
-            ("docs/n1", EntryFate::Renamed(OsString::from("n1 (2)"))),
-            ("n2", EntryFate::Renamed(OsString::from("n2 (2)"))),
-            ("s1", EntryFate::Skipped),
-            ("s2", EntryFate::Unwritable(IoError::new("bad name"))),
-            ("r2", EntryFate::Replaced),
-        ] {
-            log.record(&entry(name, "/d", fate));
-        }
-        log.record(&OperationEvent::ItemDone { index: 0 });
+    fn an_entry_line_says_what_became_of_the_entry() {
+        let log = log(OperationKind::Copy, &["docs"]);
+        let line = |name, fate| log.entry_line(&entry(name, "/d", fate));
 
         assert_eq!(
-            log.lines(&completed()),
-            [
-                "Skipped s1 from /s to /d: already exists",
-                "Skipped s2 from /s to /d: bad name",
-                "Replaced r1 from /s to /d",
-                "Replaced r2 from /s to /d",
-                "Renamed docs/n1 \u{2192} docs/n1 (2) from /s to /d",
-                "Renamed n2 \u{2192} n2 (2) from /s to /d",
-                "Copied docs from /s to /d",
-            ]
+            line("s1", EntryFate::Skipped).unwrap(),
+            "Skipped s1 from /s to /d: already exists"
+        );
+        assert_eq!(
+            line("s2", EntryFate::Unwritable(IoError::new("bad name"))).unwrap(),
+            "Skipped s2 from /s to /d: bad name"
+        );
+        assert_eq!(
+            line("r1", EntryFate::Replaced).unwrap(),
+            "Replaced r1 from /s to /d"
+        );
+        assert_eq!(
+            line("docs/n1", EntryFate::Renamed(OsString::from("n1 (2)"))).unwrap(),
+            "Renamed docs/n1 \u{2192} docs/n1 (2) from /s to /d"
+        );
+        assert_eq!(
+            line("n2", EntryFate::Renamed(OsString::from("n2 (2)"))).unwrap(),
+            "Renamed n2 \u{2192} n2 (2) from /s to /d"
         );
     }
 
     #[test]
     fn entries_of_an_archive_on_disk_go_to_its_directory_without_a_from() {
-        let mut log = log(OperationKind::Extract { into_dir: true }, &["a.zip"]);
-        log.record(&entry(
+        let log = log(OperationKind::Extract { into_dir: true }, &["a.zip"]);
+        let event = entry(
             "a.zip:/x",
             "/d/a",
             EntryFate::Unwritable(IoError::new("unsafe")),
-        ));
+        );
 
         assert_eq!(
-            log.lines(&completed()),
-            ["Skipped a.zip:/x to /d/a: unsafe"]
+            log.entry_line(&event).unwrap(),
+            "Skipped a.zip:/x to /d/a: unsafe"
         );
     }
 
     #[test]
     fn entries_of_an_archive_in_an_archive_say_where_it_is() {
         let from = Location::archive_root(PathBuf::from("/s/a.zip"), Some(ArchiveFormat::Zip));
-        let mut log = OperationLog::new(
+        let log = OperationLog::new(
             OperationKind::Extract { into_dir: false },
             from,
             Some(PathBuf::from("/d")),
             vec!["inner.zip".to_owned()],
         );
-        log.record(&entry("inner.zip:/x", "/d", EntryFate::Skipped));
+        let event = entry("inner.zip:/x", "/d", EntryFate::Skipped);
 
         assert_eq!(
-            log.lines(&completed()),
-            ["Skipped inner.zip:/x from a.zip:/ to /d: already exists"]
+            log.entry_line(&event).unwrap(),
+            "Skipped inner.zip:/x from a.zip:/ to /d: already exists"
         );
     }
 
@@ -1211,19 +1176,19 @@ mod tests {
     fn entries_of_a_paste_from_several_directories_are_full_paths() {
         let mut log = log(OperationKind::Copy, &["x", "docs"]);
         log.set_pasted(vec![PathBuf::from("/a/x"), PathBuf::from("/b/docs")]);
-        log.record(&OperationEvent::Entry {
+        let event = OperationEvent::Entry {
             item: 1,
             path: PathBuf::from("docs").join("y"),
             dest: PathBuf::from("/d"),
             fate: EntryFate::Skipped,
-        });
+        };
 
         assert_eq!(
-            log.lines(&completed()),
-            [format!(
+            log.entry_line(&event).unwrap(),
+            format!(
                 "Skipped {} to /d: already exists",
                 Path::new("/b").join("docs").join("y").display()
-            )]
+            )
         );
     }
 
@@ -1331,26 +1296,21 @@ mod tests {
     fn a_find_lists_what_it_could_not_read_and_where_it_stopped() {
         let mut log = log(OperationKind::Find, &["/s"]);
         log.set_pattern("*.txt".to_owned());
-        for n in 0..2 {
-            log.record(&OperationEvent::Unreadable {
-                path: PathBuf::from(format!("/s/x{n}")),
-                error: IoError::new("denied"),
-            });
-        }
+        let unreadable = OperationEvent::Unreadable {
+            path: PathBuf::from("/s/x"),
+            error: IoError::new("denied"),
+        };
         let found = |truncated| Outcome::Found {
             paths: vec![PathBuf::from("/s/a.txt")],
             truncated,
         };
 
+        assert_eq!(log.entry_line(&unreadable).unwrap(), "Skipped /s/x: denied");
         assert_eq!(
             log.lines(&found(true)),
-            [
-                "Skipped /s/x0: denied",
-                "Skipped /s/x1: denied",
-                "Find stopped at 1 match for \"*.txt\" in /s",
-            ]
+            ["Find stopped at 1 match for \"*.txt\" in /s"]
         );
-        assert_eq!(log.lines(&found(false)).len(), 2);
+        assert_eq!(log.lines(&found(false)), Vec::<String>::new());
         assert_eq!(log.lines(&Outcome::Cancelled), ["Find cancelled"]);
     }
 
@@ -1401,24 +1361,22 @@ mod tests {
     }
 
     #[test]
-    fn a_temporary_extraction_lists_what_it_skipped_before_saying_it_did_not_start() {
-        let mut edit = temp(TempUse::Edit, &["c.txt"]);
-        for n in 0..2 {
-            edit.record(&entry(
-                &format!("x{n}"),
-                "/tmp/w",
-                EntryFate::Unwritable(IoError::new("unsafe")),
-            ));
-        }
+    fn a_temporary_extraction_says_what_it_skipped_and_that_it_did_not_start() {
+        let edit = temp(TempUse::Edit, &["c.txt"]);
+        let skipped = entry("x", "/tmp/w", EntryFate::Unwritable(IoError::new("unsafe")));
         let two = temp(TempUse::Start("$term".to_owned()), &["b.txt", "c.txt"]);
 
         assert_eq!(
+            edit.entry_line(&skipped).unwrap(),
+            "Skipped a.zip:/dir/x: unsafe"
+        );
+        assert_eq!(
+            edit.entry_line(&entry("x", "/tmp/w", EntryFate::Skipped)),
+            None
+        );
+        assert_eq!(
             edit.lines(&Outcome::Completed { skipped: 2 }),
-            [
-                "Skipped a.zip:/dir/x0: unsafe",
-                "Skipped a.zip:/dir/x1: unsafe",
-                "Cannot edit a.zip:/dir/c.txt: 2 entries were skipped",
-            ]
+            ["Cannot edit a.zip:/dir/c.txt: 2 entries were skipped"]
         );
         assert_eq!(
             two.lines(&Outcome::Completed { skipped: 1 }),
