@@ -8,7 +8,6 @@ use crate::filter::Filter;
 use crate::location::{ArchiveFormat, ArchivePath, Location, Passwords};
 
 const ITEM_LIMIT: usize = 5;
-const LINE_LIMIT: usize = 5;
 
 /// A file operation for the I/O layer to carry out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -663,16 +662,12 @@ impl OperationLog {
 
     fn entry_lines(&self, place: Option<&str>, lines: &mut Vec<String>) {
         let entry_from = self.entry_from(place);
-        let more_from = place
-            .map(|place| format!(" from {place}"))
-            .unwrap_or_default();
         for verb in ["Skipped", "Replaced", "Renamed"] {
-            let entries: Vec<&EntryRecord> = self
+            for entry in self
                 .entries
                 .iter()
                 .filter(|entry| entry.fate.verb() == verb)
-                .collect();
-            for entry in entries.iter().take(LINE_LIMIT) {
+            {
                 let path = self.entry_path(entry.item, &entry.path, place);
                 let path = path.display();
                 let to = entry.dest.display();
@@ -689,14 +684,6 @@ impl OperationLog {
                         renamed(&path.to_string(), name)
                     ),
                 });
-            }
-            let more = entries.len().saturating_sub(LINE_LIMIT);
-            if more > 0 {
-                let unit = plural(more, "entry", "entries");
-                lines.push(format!(
-                    "{verb} {more} more {unit}{more_from} to {}",
-                    self.dest().display()
-                ));
             }
         }
     }
@@ -755,22 +742,11 @@ impl OperationLog {
     }
 
     fn temp_entry_lines(&self, lines: &mut Vec<String>) {
-        let skipped: Vec<(&Path, &IoError)> = self
-            .entries
-            .iter()
-            .filter_map(|entry| match &entry.fate {
-                EntryFate::Unwritable(error) => Some((entry.path.as_path(), error)),
-                EntryFate::Skipped | EntryFate::Replaced | EntryFate::Renamed(_) => None,
-            })
-            .collect();
-        for (path, error) in skipped.iter().take(LINE_LIMIT) {
-            let path = self.from.child_display(path.as_os_str());
-            lines.push(format!("Skipped {path}: {error}"));
-        }
-        let more = skipped.len().saturating_sub(LINE_LIMIT);
-        if more > 0 {
-            let unit = plural(more, "entry", "entries");
-            lines.push(format!("Skipped {more} more {unit} in {}", self.from));
+        for entry in &self.entries {
+            if let EntryFate::Unwritable(error) = &entry.fate {
+                let path = self.from.child_display(entry.path.as_os_str());
+                lines.push(format!("Skipped {path}: {error}"));
+            }
         }
     }
 
@@ -809,13 +785,8 @@ impl OperationLog {
     }
 
     fn unreadable_lines(&self, lines: &mut Vec<String>) {
-        for (path, error) in self.unreadable.iter().take(LINE_LIMIT) {
+        for (path, error) in &self.unreadable {
             lines.push(format!("Skipped {}: {error}", path.display()));
-        }
-        let more = self.unreadable.len().saturating_sub(LINE_LIMIT);
-        if more > 0 {
-            let unit = plural(more, "entry", "entries");
-            lines.push(format!("Skipped {more} more {unit} in {}", self.from));
         }
     }
 }
@@ -1205,40 +1176,18 @@ mod tests {
     }
 
     #[test]
-    fn entry_lines_stop_at_the_limit_for_each_verb_and_count_the_rest() {
-        let mut log = log(OperationKind::Copy, &["docs"]);
-        for n in 0..7 {
-            log.record(&entry(&format!("s{n}"), "/d", EntryFate::Skipped));
-        }
-        for n in 0..6 {
-            log.record(&entry(&format!("r{n}"), "/d", EntryFate::Replaced));
-        }
-
-        let lines = log.lines(&completed());
-
-        assert_eq!(lines.len(), 12);
-        assert_eq!(lines[4], "Skipped s4 from /s to /d: already exists");
-        assert_eq!(lines[5], "Skipped 2 more entries from /s to /d");
-        assert_eq!(lines[6], "Replaced r0 from /s to /d");
-        assert_eq!(lines[10], "Replaced r4 from /s to /d");
-        assert_eq!(lines[11], "Replaced 1 more entry from /s to /d");
-    }
-
-    #[test]
     fn entries_of_an_archive_on_disk_go_to_its_directory_without_a_from() {
         let mut log = log(OperationKind::Extract { into_dir: true }, &["a.zip"]);
-        for n in 0..6 {
-            log.record(&entry(
-                &format!("a.zip:/x{n}"),
-                "/d/a",
-                EntryFate::Unwritable(IoError::new("unsafe")),
-            ));
-        }
+        log.record(&entry(
+            "a.zip:/x",
+            "/d/a",
+            EntryFate::Unwritable(IoError::new("unsafe")),
+        ));
 
-        let lines = log.lines(&completed());
-
-        assert_eq!(lines[0], "Skipped a.zip:/x0 to /d/a: unsafe");
-        assert_eq!(lines[5], "Skipped 1 more entry from /s to /d");
+        assert_eq!(
+            log.lines(&completed()),
+            ["Skipped a.zip:/x to /d/a: unsafe"]
+        );
     }
 
     #[test]
@@ -1382,7 +1331,7 @@ mod tests {
     fn a_find_lists_what_it_could_not_read_and_where_it_stopped() {
         let mut log = log(OperationKind::Find, &["/s"]);
         log.set_pattern("*.txt".to_owned());
-        for n in 0..6 {
+        for n in 0..2 {
             log.record(&OperationEvent::Unreadable {
                 path: PathBuf::from(format!("/s/x{n}")),
                 error: IoError::new("denied"),
@@ -1393,12 +1342,15 @@ mod tests {
             truncated,
         };
 
-        let lines = log.lines(&found(true));
-        assert_eq!(lines.len(), 7);
-        assert_eq!(lines[0], "Skipped /s/x0: denied");
-        assert_eq!(lines[5], "Skipped 1 more entry in /s");
-        assert_eq!(lines[6], "Find stopped at 1 match for \"*.txt\" in /s");
-        assert_eq!(log.lines(&found(false)).len(), 6);
+        assert_eq!(
+            log.lines(&found(true)),
+            [
+                "Skipped /s/x0: denied",
+                "Skipped /s/x1: denied",
+                "Find stopped at 1 match for \"*.txt\" in /s",
+            ]
+        );
+        assert_eq!(log.lines(&found(false)).len(), 2);
         assert_eq!(log.lines(&Outcome::Cancelled), ["Find cancelled"]);
     }
 
@@ -1451,7 +1403,7 @@ mod tests {
     #[test]
     fn a_temporary_extraction_lists_what_it_skipped_before_saying_it_did_not_start() {
         let mut edit = temp(TempUse::Edit, &["c.txt"]);
-        for n in 0..6 {
+        for n in 0..2 {
             edit.record(&entry(
                 &format!("x{n}"),
                 "/tmp/w",
@@ -1460,14 +1412,13 @@ mod tests {
         }
         let two = temp(TempUse::Start("$term".to_owned()), &["b.txt", "c.txt"]);
 
-        let lines = edit.lines(&Outcome::Completed { skipped: 6 });
-        assert_eq!(lines.len(), 7);
-        assert_eq!(lines[0], "Skipped a.zip:/dir/x0: unsafe");
-        assert_eq!(lines[4], "Skipped a.zip:/dir/x4: unsafe");
-        assert_eq!(lines[5], "Skipped 1 more entry in a.zip:/dir");
         assert_eq!(
-            lines[6],
-            "Cannot edit a.zip:/dir/c.txt: 6 entries were skipped"
+            edit.lines(&Outcome::Completed { skipped: 2 }),
+            [
+                "Skipped a.zip:/dir/x0: unsafe",
+                "Skipped a.zip:/dir/x1: unsafe",
+                "Cannot edit a.zip:/dir/c.txt: 2 entries were skipped",
+            ]
         );
         assert_eq!(
             two.lines(&Outcome::Completed { skipped: 1 }),
