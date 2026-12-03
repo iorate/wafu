@@ -11,7 +11,7 @@ use windows::Win32::UI::Shell::{
     SHBrowseForFolderW, SHGetKnownFolderIDList, SHGetPathFromIDListEx, SHParseDisplayName,
 };
 use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
-use windows::core::{HSTRING, PWSTR, w};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use crate::com::ComScope;
 use crate::shell_menu::plain_path;
@@ -29,11 +29,13 @@ pub(crate) fn pick_directory_in_tree(
     let _com = ComScope::enter();
     let root_pidl = root_pidl(root)?;
     let selected = selected.map(|path| HSTRING::from(plain_path(path).as_os_str()));
+    let title = HSTRING::from(root.title());
     let mut display_name = [0u16; MAX_PATH as usize];
     let info = BROWSEINFOW {
         hwndOwner: HWND(owner.unwrap_or(0) as *mut _),
         pidlRoot: root_pidl,
         pszDisplayName: PWSTR(display_name.as_mut_ptr()),
+        lpszTitle: PCWSTR(title.as_ptr()),
         // Not `BIF_RETURNONLYFSDIRS`: it drops the folder of the WSL
         // distributions from the tree, after which preselecting a directory
         // in WSL fails intermittently and the folder cannot be the root.
@@ -43,8 +45,8 @@ pub(crate) fn pick_directory_in_tree(
         lParam: LPARAM(selected.as_ref().map_or(0, |path| path.as_ptr() as isize)),
         ..Default::default()
     };
-    // SAFETY: `info` is fully initialized, and the buffer, the root and the
-    // path it points to outlive the call, which runs the dialog on this
+    // SAFETY: `info` is fully initialized, and the buffers, the root and the
+    // strings it points to outlive the call, which runs the dialog on this
     // thread.
     let picked = unsafe { SHBrowseForFolderW(&raw const info) };
     let path = path_of(picked);

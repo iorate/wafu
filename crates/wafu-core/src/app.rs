@@ -349,6 +349,18 @@ pub enum TreeRoot {
     Linux,
 }
 
+impl TreeRoot {
+    /// The text shown above the tree, worded as a popup title.
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Desktop => "Browse (tree)",
+            Self::Network => "Browse (network)",
+            Self::Linux => "Browse (Linux)",
+        }
+    }
+}
+
 /// Why the root of a directory tree could not be found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeRootError {
