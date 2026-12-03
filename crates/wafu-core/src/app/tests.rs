@@ -3399,7 +3399,7 @@ fn browse_opens_the_dialog_at_the_directory_of_the_active_pane() {
     harness.press("Tab");
     harness.take_effects();
 
-    harness.press("T");
+    harness.press("B");
 
     assert_eq!(
         harness.take_effects(),
@@ -3413,7 +3413,7 @@ fn browse_opens_the_dialog_at_the_directory_of_the_active_pane() {
 #[test]
 fn a_directory_picked_in_the_dialog_is_resolved_without_climbing() {
     let mut harness = Harness::start("/home/user", "/tmp");
-    harness.press("T");
+    harness.press("B");
     harness.take_effects();
 
     let picked = PathBuf::from("/tmp").join("docs");
@@ -3433,7 +3433,7 @@ fn a_directory_picked_in_the_dialog_is_resolved_without_climbing() {
 #[test]
 fn a_cancelled_dialog_does_nothing_and_logs_nothing() {
     let mut harness = Harness::start("/home/user", "/tmp");
-    harness.press("T");
+    harness.press("B");
     harness.take_effects();
 
     harness.pick(None);
@@ -3447,7 +3447,7 @@ fn a_cancelled_dialog_does_nothing_and_logs_nothing() {
 fn keys_are_ignored_while_the_dialog_is_open_and_no_popup_shows() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(Side::Left, vec![file("a"), file("b")]);
-    harness.press("T");
+    harness.press("B");
     harness.take_effects();
 
     harness.press("Down");
@@ -3460,7 +3460,7 @@ fn keys_are_ignored_while_the_dialog_is_open_and_no_popup_shows() {
 #[test]
 fn a_change_while_the_dialog_is_open_is_read_once_it_closes() {
     let mut harness = Harness::start("/home/user", "/tmp");
-    harness.press("T");
+    harness.press("B");
     harness.changed(Side::Left);
     harness.take_effects();
 
@@ -3479,7 +3479,7 @@ fn a_change_while_the_dialog_is_open_is_read_once_it_closes() {
 fn escape_while_the_dialog_is_open_frees_the_app_and_drops_the_later_pick() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(Side::Left, vec![file("a"), file("b")]);
-    harness.press("T");
+    harness.press("B");
     harness.take_effects();
 
     let stale = harness.latest_browse();
@@ -3489,7 +3489,7 @@ fn escape_while_the_dialog_is_open_frees_the_app_and_drops_the_later_pick() {
 
     assert_eq!(harness.view().left.cursor, Some(1));
 
-    harness.press("T");
+    harness.press("B");
     harness.take_effects();
     harness.send(Msg::Io(IoEvent::DirectoryPicked {
         request: stale,
@@ -3497,6 +3497,111 @@ fn escape_while_the_dialog_is_open_frees_the_app_and_drops_the_later_pick() {
     }));
 
     assert_eq!(harness.take_effects(), vec![]);
+}
+
+#[test]
+fn tree_commands_open_the_tree_from_their_root_at_the_directory_of_the_active_pane() {
+    let mut harness = Harness::start_on(Os::Windows, "/home/user", "/tmp");
+    harness.take_effects();
+
+    for (key, root) in [
+        ("T", TreeRoot::Desktop),
+        ("Shift+T", TreeRoot::Network),
+        ("Ctrl+Shift+T", TreeRoot::Linux),
+    ] {
+        harness.press(key);
+
+        assert_eq!(
+            harness.take_effects(),
+            vec![Effect::PickDirectoryInTree {
+                root,
+                dir: PathBuf::from("/home/user"),
+                request: harness.latest_browse(),
+            }],
+            "{key}"
+        );
+        harness.pick(None);
+    }
+}
+
+#[test]
+fn tree_commands_bound_by_the_configuration_log_on_other_systems() {
+    let mut harness = Harness::start("/home/user", "/tmp");
+    harness.config(
+        "[keys.filelist]\n\"T\" = \"browse_tree\"\n\"Shift+T\" = \"browse_network\"\n\"Ctrl+Shift+T\" = \"browse_linux\"\n",
+    );
+    harness.take_effects();
+
+    harness.press("T");
+    harness.press("Shift+T");
+    harness.press("Ctrl+Shift+T");
+
+    assert_eq!(
+        harness.log()[1..],
+        [
+            "Cannot run browse_tree: available only on Windows",
+            "Cannot run browse_network: available only on Windows",
+            "Cannot run browse_linux: available only on Windows"
+        ]
+    );
+    assert_eq!(harness.take_effects(), vec![]);
+}
+
+#[test]
+fn browse_linux_without_wsl_logs_it_and_frees_the_pane() {
+    let mut harness = Harness::start_on(Os::Windows, "/home/user", "/tmp");
+    harness.press("Ctrl+Shift+T");
+    harness.take_effects();
+
+    harness.send(Msg::Io(IoEvent::TreeRootFailed {
+        request: harness.latest_browse(),
+        root: TreeRoot::Linux,
+        error: TreeRootError::NoWsl,
+    }));
+
+    assert_eq!(harness.take_effects(), vec![]);
+    assert!(harness.app().pane(Side::Left).loading().is_none());
+    assert_eq!(
+        harness.log(),
+        ["Cannot run browse_linux: WSL is not installed"]
+    );
+}
+
+#[test]
+fn a_tree_root_that_cannot_be_found_logs_the_command_and_the_error() {
+    let mut harness = Harness::start_on(Os::Windows, "/home/user", "/tmp");
+    harness.press("Shift+T");
+    harness.take_effects();
+
+    harness.send(Msg::Io(IoEvent::TreeRootFailed {
+        request: harness.latest_browse(),
+        root: TreeRoot::Network,
+        error: TreeRootError::Failed(IoError::new("Access is denied.")),
+    }));
+
+    assert_eq!(
+        harness.log(),
+        ["Cannot run browse_network: Access is denied."]
+    );
+}
+
+#[test]
+fn a_stale_tree_root_failure_is_ignored() {
+    let mut harness = Harness::start_on(Os::Windows, "/home/user", "/tmp");
+    harness.press("Ctrl+Shift+T");
+    let stale = harness.latest_browse();
+    harness.press("Esc");
+    harness.press("Ctrl+Shift+T");
+    harness.take_effects();
+
+    harness.send(Msg::Io(IoEvent::TreeRootFailed {
+        request: stale,
+        root: TreeRoot::Linux,
+        error: TreeRootError::NoWsl,
+    }));
+
+    assert!(harness.app().pane(Side::Left).loading().is_some());
+    assert_eq!(harness.log(), Vec::<String>::new());
 }
 
 #[cfg(windows)]

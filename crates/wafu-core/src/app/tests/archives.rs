@@ -554,7 +554,7 @@ fn open_as_archive_on_a_link_inside_an_archive_is_refused() {
 fn browse_inside_an_archive_starts_at_the_directory_holding_it() {
     let mut harness = inside();
 
-    harness.press("T");
+    harness.press("B");
 
     assert_eq!(
         harness.take_effects(),

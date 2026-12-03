@@ -192,11 +192,11 @@ impl Ui {
                 Effect::ShellMenu { paths, anchor } => self.shell_menu(paths, anchor),
                 Effect::DragFiles(paths) => self.drag_files(paths),
                 Effect::PickDirectory { dir, request } => self.pick_directory(dir, request),
-                // The OS may show a dialog for the operation, and only the
-                // window knows its handle for owning it.
-                Effect::StartOperation(spec) => {
+                // The OS may show a dialog for these, and only the window
+                // knows its handle for owning it.
+                effect @ (Effect::StartOperation(_) | Effect::PickDirectoryInTree { .. }) => {
                     self.runtime.set_owner_window(window_handle(&self.window));
-                    self.runtime.run(Effect::StartOperation(spec));
+                    self.runtime.run(effect);
                 }
                 // Only the window knows where it is, so its place is added here.
                 Effect::SaveState(state) => {

@@ -39,6 +39,21 @@ const NAMES: &[(Command, &str, &str)] = &[
         "Go to a directory picked in the OS's directory dialog",
     ),
     (
+        Command::BrowseTree,
+        "browse_tree",
+        "Go to a directory picked in the OS's directory tree",
+    ),
+    (
+        Command::BrowseNetwork,
+        "browse_network",
+        "Go to a directory picked in the OS's directory tree of the network",
+    ),
+    (
+        Command::BrowseLinux,
+        "browse_linux",
+        "Go to a directory picked in the OS's directory tree of the WSL distributions",
+    ),
+    (
         Command::Find,
         "find",
         "Find the items below the active pane's directory that match a glob pattern and go to the one picked",
@@ -502,6 +517,9 @@ pub enum Command {
     GoHome,
     GoToPath,
     Browse,
+    BrowseTree,
+    BrowseNetwork,
+    BrowseLinux,
     Find,
     Bookmarks,
     History,
@@ -655,7 +673,10 @@ impl Command {
         os == Os::Windows
             || !matches!(
                 self,
-                Self::Drives
+                Self::BrowseTree
+                    | Self::BrowseNetwork
+                    | Self::BrowseLinux
+                    | Self::Drives
                     | Self::GoPrevDrive
                     | Self::GoNextDrive
                     | Self::ShellMenu
@@ -763,6 +784,9 @@ impl Command {
             | Self::GoHome
             | Self::GoToPath
             | Self::Browse
+            | Self::BrowseTree
+            | Self::BrowseNetwork
+            | Self::BrowseLinux
             | Self::Find
             | Self::Bookmarks
             | Self::History

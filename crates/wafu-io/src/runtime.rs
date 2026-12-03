@@ -13,6 +13,8 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
+#[cfg(windows)]
+use wafu_core::TreeRoot;
 use wafu_core::{
     ArchivePath, Change, Directory, Effect, Entry, FailedOn, IoError, IoEvent, Location,
     OperationEvent, Outcome, OuterArchive, Passwords, PreviewSource, ReadError, Reply, RequestId,
@@ -24,6 +26,8 @@ use wafu_core::{OperationSpec, Sources};
 use crate::archive::{
     ArchiveEntry, LaneArchives, LevelError, NestedArchives, Stamp, dir_entry, list_dir,
 };
+#[cfg(windows)]
+use crate::browse_tree::pick_directory_in_tree;
 #[cfg(windows)]
 use crate::color_scheme::{ColorSchemeWatch, watch_color_scheme};
 use crate::drives::drives;
@@ -107,9 +111,9 @@ impl Runtime {
     }
 
     /// Sets the window that owns the dialogs the OS may show for an operation
-    /// (on Windows, the warning that an item cannot go to the trash), as its
-    /// raw handle. The window is created after the runtime, so the handle is
-    /// given once it exists.
+    /// (on Windows, the warning that an item cannot go to the trash) and the
+    /// directory tree, as its raw handle. The window is created after the
+    /// runtime, so the handle is given once it exists.
     pub fn set_owner_window(&self, window: Option<isize>) {
         *lock(&self.owner_window) = window;
     }
@@ -296,6 +300,12 @@ impl Runtime {
                 let error = io_error(open_with_os(&path));
                 (self.on_event)(IoEvent::Opened { path, error });
             }
+            #[cfg(windows)]
+            Effect::PickDirectoryInTree { root, dir, request } => {
+                self.pick_directory_in_tree(root, dir, request);
+            }
+            #[cfg(not(windows))]
+            Effect::PickDirectoryInTree { .. } => {}
             Effect::Quit
             | Effect::ShellMenu { .. }
             | Effect::DragFiles(_)
@@ -401,6 +411,31 @@ impl Runtime {
                 });
             })
             .expect("the drives thread should start");
+    }
+
+    // A thread of its own, so that a network that is slow to expand in the
+    // tree does not hold up the window. A panic is reported as a cancel, so
+    // that the application stops waiting.
+    #[cfg(windows)]
+    fn pick_directory_in_tree(&self, root: TreeRoot, dir: PathBuf, request: RequestId) {
+        let owner_window = *lock(&self.owner_window);
+        let on_event = Arc::clone(&self.on_event);
+        thread::Builder::new()
+            .name("wafu-io-browse-tree".to_owned())
+            .spawn(move || {
+                let picked =
+                    panic::catch_unwind(|| pick_directory_in_tree(root, &dir, owner_window))
+                        .unwrap_or(Ok(None));
+                on_event(match picked {
+                    Ok(path) => IoEvent::DirectoryPicked { request, path },
+                    Err(error) => IoEvent::TreeRootFailed {
+                        request,
+                        root,
+                        error,
+                    },
+                });
+            })
+            .expect("the directory tree thread should start");
     }
 
     // A thread of its own as well: a network volume that does not answer

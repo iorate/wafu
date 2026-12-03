@@ -1,7 +1,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use super::{App, Effect, Os, ReadError, Resolved, Side, SpawnName};
+use super::{App, Effect, Os, ReadError, Resolved, Side, SpawnName, TreeRoot, TreeRootError};
 use crate::command::Command;
 use crate::entry::{Directory, Entry, EntryKind};
 use crate::error::{AppError, IoError};
@@ -849,13 +849,16 @@ impl App {
     // Not every OS keeps input from the window while its dialog is open, so
     // the wait holds input off as a move does, and the pane that asked is
     // still the active one when the answer arrives.
-    pub(super) fn browse(&mut self, effects: &mut Vec<Effect>) {
+    pub(super) fn browse(&mut self, root: Option<TreeRoot>, effects: &mut Vec<Effect>) {
         let side = self.active;
         let pane = &mut self.panes[side.index()];
         let dir = pane.location().dir().to_path_buf();
         Self::cancel_loading_keeping_reload(pane, effects);
         let request = self.next_request_id();
-        effects.push(Effect::PickDirectory { dir, request });
+        effects.push(match root {
+            None => Effect::PickDirectory { dir, request },
+            Some(root) => Effect::PickDirectoryInTree { root, dir, request },
+        });
         self.panes[side.index()].set_loading(Some(InFlight::Browse { request }));
     }
 
@@ -873,6 +876,30 @@ impl App {
             Some(path) => self.resolve(side, &path, false, None, effects),
             None => self.stop_waiting(side, effects),
         }
+    }
+
+    pub(super) fn tree_root_failed(
+        &mut self,
+        request: RequestId,
+        root: TreeRoot,
+        error: TreeRootError,
+        effects: &mut Vec<Effect>,
+    ) {
+        let side = self.active;
+        if self.active_pane().loading() != Some(&InFlight::Browse { request }) {
+            return;
+        }
+        self.stop_waiting(side, effects);
+        let command = match root {
+            TreeRoot::Desktop => Command::BrowseTree,
+            TreeRoot::Network => Command::BrowseNetwork,
+            TreeRoot::Linux => Command::BrowseLinux,
+        };
+        let error = match error {
+            TreeRootError::NoWsl => AppError::NoWsl { command },
+            TreeRootError::Failed(source) => AppError::TreeRootFailed { command, source },
+        };
+        self.log.push(error.to_string());
     }
 
     pub(super) fn next_request_id(&mut self) -> RequestId {

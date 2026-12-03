@@ -49,6 +49,10 @@ pub enum AppError {
     NotFound { path: PathBuf },
     #[error("Cannot run {command}: available only on Windows")]
     WindowsOnly { command: Command },
+    #[error("Cannot run {command}: WSL is not installed")]
+    NoWsl { command: Command },
+    #[error("Cannot run {command}: {source}")]
+    TreeRootFailed { command: Command, source: IoError },
     #[error("Cannot run {command}: not available inside an archive")]
     InArchive { command: Command },
     #[error("Cannot run {command}: no marks")]

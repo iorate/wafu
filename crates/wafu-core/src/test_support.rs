@@ -118,7 +118,10 @@ impl Harness {
                     self.preview_request = Some(*request);
                 }
                 Effect::ListDrives { request, .. } => self.drives_request = Some(*request),
-                Effect::PickDirectory { request, .. } => self.browse_request = Some(*request),
+                Effect::PickDirectory { request, .. }
+                | Effect::PickDirectoryInTree { request, .. } => {
+                    self.browse_request = Some(*request);
+                }
                 _ => {}
             }
         }
@@ -461,7 +464,7 @@ impl Harness {
 
     pub(crate) fn latest_browse(&self) -> RequestId {
         self.browse_request
-            .expect("a PickDirectory request should have been issued")
+            .expect("a PickDirectory or PickDirectoryInTree request should have been issued")
     }
 
     pub(crate) fn take_effects(&mut self) -> Vec<Effect> {

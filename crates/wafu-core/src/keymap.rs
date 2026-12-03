@@ -23,7 +23,10 @@ const DEFAULT_FILELIST: &[(&str, &str)] = &[
     ("/", "go_root"),
     ("~", "go_home"),
     ("Shift+J", "go_to_path"),
-    ("T", "browse"),
+    ("B", "browse"),
+    ("T", "browse_tree"),
+    ("Shift+T", "browse_network"),
+    ("Ctrl+Shift+T", "browse_linux"),
     ("Shift+F", "find"),
     ("J", "bookmarks"),
     ("H", "history"),
@@ -304,7 +307,7 @@ mod tests {
 
             assert_eq!(
                 keymap.bindings(Context::FileList).count(),
-                DEFAULT_FILELIST.len() + 36 - 5
+                DEFAULT_FILELIST.len() + 36 - 8
             );
             assert_eq!(
                 keymap.bindings(Context::Image).count(),
@@ -314,7 +317,16 @@ mod tests {
                 keymap.bindings(Context::Text).count(),
                 DEFAULT_TEXT.len() - 1
             );
-            for key in ["L", "Ctrl+Left", "Ctrl+Right", "\\", "Alt+Shift+Z"] {
+            for key in [
+                "T",
+                "Shift+T",
+                "Ctrl+Shift+T",
+                "L",
+                "Ctrl+Left",
+                "Ctrl+Right",
+                "\\",
+                "Alt+Shift+Z",
+            ] {
                 assert_eq!(
                     keymap.lookup(Context::FileList, &key.parse().unwrap()),
                     None,
