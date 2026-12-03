@@ -1437,9 +1437,7 @@ impl App {
             )));
         }
         if !launch {
-            for line in lines {
-                self.log.push(line);
-            }
+            self.log.extend(lines);
         }
         if let Some(renames) = &operation.renames {
             self.follow_batch_rename(operation.side, &operation.source_dir, renames, effects);

@@ -50,17 +50,31 @@ impl Log {
     }
 
     pub fn push(&mut self, line: String) {
-        let mut kept = &self.lines[..];
-        if kept.len() == self.max_lines {
-            kept = &kept[1..];
-            self.rows.drop_first();
-            self.top = self.top.saturating_sub(1);
+        self.extend(vec![line]);
+    }
+
+    pub fn extend(&mut self, lines: Vec<String>) {
+        if lines.is_empty() {
+            return;
+        }
+        let excess = (self.lines.len() + lines.len()).saturating_sub(self.max_lines);
+        let dropped = excess.min(self.lines.len());
+        if dropped > 0 {
+            for _ in 0..dropped {
+                self.rows.drop_first();
+            }
+            self.top = self.top.saturating_sub(dropped);
             self.generation += 1;
         }
-        self.lines = kept
+        self.lines = self.lines[dropped..]
             .iter()
             .cloned()
-            .chain([Arc::from(show_line_breaks(line))])
+            .chain(
+                lines
+                    .into_iter()
+                    .skip(excess - dropped)
+                    .map(|line| Arc::from(show_line_breaks(line))),
+            )
             .collect();
         self.settle();
     }
@@ -356,6 +370,16 @@ mod tests {
     }
 
     #[test]
+    fn lines_added_at_once_beyond_the_limit_keep_the_last_of_them() {
+        let mut log = log_with(2, 3);
+
+        log.extend((0..MAX_LINES + 2).map(|i| format!("n{i}")).collect());
+
+        assert_eq!(log.lines().len(), MAX_LINES);
+        assert_eq!(&*log.lines()[0], "n2");
+    }
+
+    #[test]
     fn dropping_the_oldest_line_moves_the_measured_rows_with_the_lines() {
         let mut log = log_with(MAX_LINES, 3);
         log.set_line_rows(&[(MAX_LINES - 2, 3)]);
@@ -386,6 +410,7 @@ mod tests {
         let before = log.lines();
 
         log.scroll_up();
+        log.extend(Vec::new());
         assert!(Arc::ptr_eq(&before, &log.lines()));
 
         log.push("c".to_owned());
