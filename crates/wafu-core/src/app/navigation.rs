@@ -857,7 +857,14 @@ impl App {
         let request = self.next_request_id();
         effects.push(match root {
             None => Effect::PickDirectory { dir, request },
-            Some(root) => Effect::PickDirectoryInTree { root, dir, request },
+            // A tree of the network or of WSL is a way into it, so it opens
+            // at its root; the tree of the desktop covers the place the pane
+            // is in.
+            Some(root) => Effect::PickDirectoryInTree {
+                root,
+                selected: (root == TreeRoot::Desktop).then_some(dir),
+                request,
+            },
         });
         self.panes[side.index()].set_loading(Some(InFlight::Browse { request }));
     }

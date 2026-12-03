@@ -301,8 +301,12 @@ impl Runtime {
                 (self.on_event)(IoEvent::Opened { path, error });
             }
             #[cfg(windows)]
-            Effect::PickDirectoryInTree { root, dir, request } => {
-                self.pick_directory_in_tree(root, dir, request);
+            Effect::PickDirectoryInTree {
+                root,
+                selected,
+                request,
+            } => {
+                self.pick_directory_in_tree(root, selected, request);
             }
             #[cfg(not(windows))]
             Effect::PickDirectoryInTree { .. } => {}
@@ -417,15 +421,21 @@ impl Runtime {
     // tree does not hold up the window. A panic is reported as a cancel, so
     // that the application stops waiting.
     #[cfg(windows)]
-    fn pick_directory_in_tree(&self, root: TreeRoot, dir: PathBuf, request: RequestId) {
+    fn pick_directory_in_tree(
+        &self,
+        root: TreeRoot,
+        selected: Option<PathBuf>,
+        request: RequestId,
+    ) {
         let owner_window = *lock(&self.owner_window);
         let on_event = Arc::clone(&self.on_event);
         thread::Builder::new()
             .name("wafu-io-browse-tree".to_owned())
             .spawn(move || {
-                let picked =
-                    panic::catch_unwind(|| pick_directory_in_tree(root, &dir, owner_window))
-                        .unwrap_or(Ok(None));
+                let picked = panic::catch_unwind(|| {
+                    pick_directory_in_tree(root, selected.as_deref(), owner_window)
+                })
+                .unwrap_or(Ok(None));
                 on_event(match picked {
                     Ok(path) => IoEvent::DirectoryPicked { request, path },
                     Err(error) => IoEvent::TreeRootFailed {

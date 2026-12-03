@@ -3500,14 +3500,14 @@ fn escape_while_the_dialog_is_open_frees_the_app_and_drops_the_later_pick() {
 }
 
 #[test]
-fn tree_commands_open_the_tree_from_their_root_at_the_directory_of_the_active_pane() {
+fn tree_commands_open_the_tree_from_their_root_and_only_the_desktop_selects_the_directory() {
     let mut harness = Harness::start_on(Os::Windows, "/home/user", "/tmp");
     harness.take_effects();
 
-    for (key, root) in [
-        ("T", TreeRoot::Desktop),
-        ("Shift+T", TreeRoot::Network),
-        ("Ctrl+Shift+T", TreeRoot::Linux),
+    for (key, root, selected) in [
+        ("T", TreeRoot::Desktop, Some(PathBuf::from("/home/user"))),
+        ("Shift+T", TreeRoot::Network, None),
+        ("Ctrl+Shift+T", TreeRoot::Linux, None),
     ] {
         harness.press(key);
 
@@ -3515,7 +3515,7 @@ fn tree_commands_open_the_tree_from_their_root_at_the_directory_of_the_active_pa
             harness.take_effects(),
             vec![Effect::PickDirectoryInTree {
                 root,
-                dir: PathBuf::from("/home/user"),
+                selected,
                 request: harness.latest_browse(),
             }],
             "{key}"

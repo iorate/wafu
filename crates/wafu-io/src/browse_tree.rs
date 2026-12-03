@@ -7,9 +7,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, MAX_PATH, WPARAM};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     BFFM_ENABLEOK, BFFM_INITIALIZED, BFFM_SELCHANGED, BFFM_SETSELECTIONW, BIF_NEWDIALOGSTYLE,
-    BIF_NONEWFOLDERBUTTON, BIF_RETURNONLYFSDIRS, BROWSEINFOW, FOLDERID_NetworkFolder,
-    GPFIDL_DEFAULT, ILFree, SHBrowseForFolderW, SHGetKnownFolderIDList, SHGetPathFromIDListEx,
-    SHParseDisplayName,
+    BIF_NONEWFOLDERBUTTON, BROWSEINFOW, FOLDERID_NetworkFolder, GPFIDL_DEFAULT, ILFree,
+    SHBrowseForFolderW, SHGetKnownFolderIDList, SHGetPathFromIDListEx, SHParseDisplayName,
 };
 use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
 use windows::core::{HSTRING, PWSTR, w};
@@ -24,20 +23,24 @@ const PATH_CAPACITY: usize = 32768;
 #[allow(unsafe_code)]
 pub(crate) fn pick_directory_in_tree(
     root: TreeRoot,
-    dir: &Path,
+    selected: Option<&Path>,
     owner: Option<isize>,
 ) -> Result<Option<PathBuf>, TreeRootError> {
     let _com = ComScope::enter();
     let root_pidl = root_pidl(root)?;
-    let initial = HSTRING::from(plain_path(dir).as_os_str());
+    let selected = selected.map(|path| HSTRING::from(plain_path(path).as_os_str()));
     let mut display_name = [0u16; MAX_PATH as usize];
     let info = BROWSEINFOW {
         hwndOwner: HWND(owner.unwrap_or(0) as *mut _),
         pidlRoot: root_pidl,
         pszDisplayName: PWSTR(display_name.as_mut_ptr()),
-        ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON,
+        // Not `BIF_RETURNONLYFSDIRS`: it drops the folder of the WSL
+        // distributions from the tree, after which selecting a directory in
+        // WSL fails about every other time and the folder cannot be the
+        // root. `on_message` keeps OK to the directories instead.
+        ulFlags: BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON,
         lpfn: Some(on_message),
-        lParam: LPARAM(initial.as_ptr() as isize),
+        lParam: LPARAM(selected.as_ref().map_or(0, |path| path.as_ptr() as isize)),
         ..Default::default()
     };
     // SAFETY: `info` is fully initialized, and the buffer, the root and the
@@ -100,17 +103,22 @@ fn path_of(pidl: *const ITEMIDLIST) -> Option<PathBuf> {
     Some(PathBuf::from(OsString::from_wide(&buffer[..len])))
 }
 
-// `initial` is the path to select, as `pick_directory_in_tree` passed it.
+// `selected` is the path to select, as `pick_directory_in_tree` passed it,
+// or null.
 #[allow(unsafe_code)]
-unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, lparam: LPARAM, initial: LPARAM) -> i32 {
+unsafe extern "system" fn on_message(
+    hwnd: HWND,
+    msg: u32,
+    lparam: LPARAM,
+    selected: LPARAM,
+) -> i32 {
     match msg {
-        BFFM_INITIALIZED => {
+        BFFM_INITIALIZED if selected.0 != 0 => {
             // SAFETY: `hwnd` is the dialog, and the path outlives it.
-            unsafe { SendMessageW(hwnd, BFFM_SETSELECTIONW, Some(WPARAM(1)), Some(initial)) };
+            unsafe { SendMessageW(hwnd, BFFM_SETSELECTIONW, Some(WPARAM(1)), Some(selected)) };
         }
         BFFM_SELCHANGED => {
-            // The dialog leaves OK enabled on an item without a path, such
-            // as a `\\server` in the network.
+            // The dialog enables OK on every item, with a path or not.
             let enable = path_of(lparam.0 as *const ITEMIDLIST).is_some();
             // SAFETY: `hwnd` is the dialog; the message takes no pointers.
             unsafe { SendMessageW(hwnd, BFFM_ENABLEOK, None, Some(LPARAM(isize::from(enable)))) };
