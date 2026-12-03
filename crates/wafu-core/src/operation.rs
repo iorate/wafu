@@ -153,8 +153,9 @@ pub enum OperationEvent {
         left: usize,
         temp: String,
     },
-    /// A find or a size calculation could not read the entry at `path` and
-    /// goes on without it.
+    /// A find or a size calculation could not read the entry at `path`, or
+    /// an entry it could not name in the directory at `path`, and goes on
+    /// without it.
     Unreadable {
         path: PathBuf,
         error: IoError,
@@ -192,9 +193,9 @@ pub enum Outcome {
         truncated: bool,
     },
     /// The end of a `CalculateSize` or a `CalculateSizeOnDisk`. Links count
-    /// as nothing, and the entries reported as
-    /// [`OperationEvent::Unreadable`] were left out of the counts with what
-    /// is under them.
+    /// as nothing, and an entry that could not be read (reported as
+    /// [`OperationEvent::Unreadable`]) was left out of the counts with what
+    /// is under it.
     Measured {
         files: usize,
         directories: usize,

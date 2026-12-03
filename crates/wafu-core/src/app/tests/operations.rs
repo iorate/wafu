@@ -789,6 +789,36 @@ fn calculate_size_starts_at_once_and_logs_the_total_without_reading_again() {
 }
 
 #[test]
+fn calculate_size_logs_what_it_could_not_read_and_counts_it() {
+    let mut harness = three_files();
+    harness.press("Down");
+    harness.press("Shift+I");
+    let unreadable = path(LEFT, "a").join("x");
+
+    harness.operation(OperationEvent::Unreadable {
+        path: unreadable.clone(),
+        error: IoError::new("denied"),
+    });
+    harness.finish(Outcome::Measured {
+        files: 0,
+        directories: 1,
+        bytes: 0,
+    });
+
+    let log = harness.log();
+    assert_eq!(
+        log[log.len() - 2..],
+        [
+            format!("Skipped {}: denied", unreadable.display()),
+            format!(
+                "Size of a in {}: 0 bytes in 1 directory and 0 files (1 skipped)",
+                shown_place(LEFT)
+            ),
+        ]
+    );
+}
+
+#[test]
 fn calculate_size_on_disk_starts_at_once_and_logs_the_total_without_reading_again() {
     let mut harness = three_files();
     harness.press("Down");
