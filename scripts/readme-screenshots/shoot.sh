@@ -58,7 +58,7 @@ done
 
 [ -f "$root/.wafu-readme-demo" ] || die "$root has no sample home; run setup.sh first"
 
-cargo build --release --quiet -p wafu --manifest-path "$repo/Cargo.toml"
+cargo build --release -p wafu --manifest-path "$repo/Cargo.toml"
 bin=${CARGO_TARGET_DIR:-$repo/target}/release/wafu
 [ -x "$bin" ] || die "no binary at $bin"
 
