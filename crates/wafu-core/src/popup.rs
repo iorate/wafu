@@ -699,26 +699,21 @@ impl ChoicePopup {
     }
 
     /// The names to delete, one item each, to lay out or measure with the
-    /// top at the list's scroll position. The list takes no more rows than
-    /// its items do.
+    /// top at the list's scroll position.
     #[must_use]
     pub fn lines(&self, area: usize) -> Option<PopupLines> {
         let ChoiceKind::DeleteConfirm { names, .. } = &self.kind else {
             return None;
         };
         let count = names.len();
-        let lines = self.lines.lines(count, area, |range| {
+        Some(self.lines.lines(count, area, |range| {
             range
                 .map(|index| PopupLine {
                     index,
                     text: names[index].to_string_lossy().into_owned(),
                 })
                 .collect()
-        });
-        Some(PopupLines {
-            fit_rows: Some(self.lines.fit_rows(count, area)),
-            ..lines
-        })
+        }))
     }
 }
 
@@ -1532,17 +1527,7 @@ impl LineScroll {
             scroll_top: self.top,
             count,
             end: self.end(count, area),
-            fit_rows: None,
         }
-    }
-
-    // Every item takes a row at least, so the items past the first `area`
-    // cannot change the result.
-    pub(crate) fn fit_rows(&self, count: usize, area: usize) -> usize {
-        (0..count.min(area))
-            .map(|index| self.rows.get(index).unwrap_or(1))
-            .sum::<usize>()
-            .min(area)
     }
 
     fn end(&self, count: usize, area: usize) -> usize {
@@ -1823,19 +1808,13 @@ mod tests {
     }
 
     #[test]
-    fn delete_confirm_lists_every_name_and_shrinks_the_list_to_their_rows() {
+    fn delete_confirm_lists_every_name() {
         let names = vec!["a".into(), "b".into()];
-        let mut popup = ChoicePopup::delete_confirm(PathBuf::from("/d"), names);
+        let popup = ChoicePopup::delete_confirm(PathBuf::from("/d"), names);
 
         let lines = popup.lines(5).unwrap();
         let texts: Vec<&str> = lines.shown.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["a", "b"]);
-        assert_eq!(lines.fit_rows, Some(2));
-
-        popup.lines.set_rows(&[(1, 2)], 2, 5);
-        assert_eq!(popup.lines(5).unwrap().fit_rows, Some(3));
-        popup.lines.set_rows(&[(0, 4)], 2, 5);
-        assert_eq!(popup.lines(5).unwrap().fit_rows, Some(5));
     }
 
     #[test]

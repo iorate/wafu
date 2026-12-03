@@ -217,9 +217,6 @@ pub struct PopupLines {
     pub count: usize,
     /// The furthest the top can go, as in [`LogView`].
     pub end: usize,
-    /// How many rows the list takes when it shrinks to its items, at most
-    /// the area; `None` when it takes the whole area whatever its items.
-    pub fit_rows: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
