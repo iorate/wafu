@@ -7,7 +7,8 @@ use crate::error::IoError;
 use crate::filter::Filter;
 use crate::location::{ArchiveFormat, ArchivePath, Location, Passwords};
 
-const LIST_LIMIT: usize = 10;
+const ITEM_LIMIT: usize = 5;
+const LINE_LIMIT: usize = 5;
 
 /// A file operation for the I/O layer to carry out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -671,7 +672,7 @@ impl OperationLog {
                 .iter()
                 .filter(|entry| entry.fate.verb() == verb)
                 .collect();
-            for entry in entries.iter().take(LIST_LIMIT) {
+            for entry in entries.iter().take(LINE_LIMIT) {
                 let path = self.entry_path(entry.item, &entry.path, place);
                 let path = path.display();
                 let to = entry.dest.display();
@@ -689,7 +690,7 @@ impl OperationLog {
                     ),
                 });
             }
-            let more = entries.len().saturating_sub(LIST_LIMIT);
+            let more = entries.len().saturating_sub(LINE_LIMIT);
             if more > 0 {
                 let unit = plural(more, "entry", "entries");
                 lines.push(format!(
@@ -762,11 +763,11 @@ impl OperationLog {
                 EntryFate::Skipped | EntryFate::Replaced | EntryFate::Renamed(_) => None,
             })
             .collect();
-        for (path, error) in skipped.iter().take(LIST_LIMIT) {
+        for (path, error) in skipped.iter().take(LINE_LIMIT) {
             let path = self.from.child_display(path.as_os_str());
             lines.push(format!("Skipped {path}: {error}"));
         }
-        let more = skipped.len().saturating_sub(LIST_LIMIT);
+        let more = skipped.len().saturating_sub(LINE_LIMIT);
         if more > 0 {
             let unit = plural(more, "entry", "entries");
             lines.push(format!("Skipped {more} more {unit} in {}", self.from));
@@ -808,10 +809,10 @@ impl OperationLog {
     }
 
     fn unreadable_lines(&self, lines: &mut Vec<String>) {
-        for (path, error) in self.unreadable.iter().take(LIST_LIMIT) {
+        for (path, error) in self.unreadable.iter().take(LINE_LIMIT) {
             lines.push(format!("Skipped {}: {error}", path.display()));
         }
-        let more = self.unreadable.len().saturating_sub(LIST_LIMIT);
+        let more = self.unreadable.len().saturating_sub(LINE_LIMIT);
         if more > 0 {
             let unit = plural(more, "entry", "entries");
             lines.push(format!("Skipped {more} more {unit} in {}", self.from));
@@ -860,14 +861,14 @@ impl<T: fmt::Display> fmt::Display for Subject<'_, T> {
         } else {
             write!(f, "{count} items (")?;
         }
-        for (index, item) in self.items.iter().take(LIST_LIMIT).enumerate() {
+        for (index, item) in self.items.iter().take(ITEM_LIMIT).enumerate() {
             if index > 0 {
                 f.write_str(", ")?;
             }
             write!(f, "{item}")?;
         }
-        if count > LIST_LIMIT {
-            write!(f, ", and {} more", count - LIST_LIMIT)?;
+        if count > ITEM_LIMIT {
+            write!(f, ", and {} more", count - ITEM_LIMIT)?;
         }
         f.write_str(")")
     }
@@ -908,27 +909,27 @@ mod tests {
 
     #[test]
     fn a_subject_names_one_item_and_lists_several_up_to_the_limit() {
-        let names: Vec<String> = (1..=12).map(|n| format!("f{n}")).collect();
+        let names: Vec<String> = (1..=7).map(|n| format!("f{n}")).collect();
 
         assert_eq!(Subject::all(&names[..1]).to_string(), "f1");
         assert_eq!(Subject::all(&names[..2]).to_string(), "2 items (f1, f2)");
         assert_eq!(
-            Subject::all(&names[..10]).to_string(),
-            "10 items (f1, f2, f3, f4, f5, f6, f7, f8, f9, f10)"
+            Subject::all(&names[..5]).to_string(),
+            "5 items (f1, f2, f3, f4, f5)"
         );
         assert_eq!(
-            Subject::all(&names[..11]).to_string(),
-            "11 items (f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, and 1 more)"
+            Subject::all(&names[..6]).to_string(),
+            "6 items (f1, f2, f3, f4, f5, and 1 more)"
         );
         assert_eq!(
             Subject::all(names.as_slice()).to_string(),
-            "12 items (f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, and 2 more)"
+            "7 items (f1, f2, f3, f4, f5, and 2 more)"
         );
     }
 
     #[test]
     fn a_subject_of_some_of_the_items_says_how_many_were_chosen() {
-        let names: Vec<String> = (1..=12).map(|n| format!("f{n}")).collect();
+        let names: Vec<String> = (1..=7).map(|n| format!("f{n}")).collect();
 
         assert_eq!(Subject::of(&names[..1], 3).to_string(), "1 of 3 items (f1)");
         assert_eq!(
@@ -936,8 +937,8 @@ mod tests {
             "2 of 5 items (f1, f2)"
         );
         assert_eq!(
-            Subject::of(&names[..11], 20).to_string(),
-            "11 of 20 items (f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, and 1 more)"
+            Subject::of(&names[..6], 20).to_string(),
+            "6 of 20 items (f1, f2, f3, f4, f5, and 1 more)"
         );
         assert_eq!(Subject::of(&names[..1], 1).to_string(), "f1");
     }
@@ -1206,27 +1207,27 @@ mod tests {
     #[test]
     fn entry_lines_stop_at_the_limit_for_each_verb_and_count_the_rest() {
         let mut log = log(OperationKind::Copy, &["docs"]);
-        for n in 0..12 {
+        for n in 0..7 {
             log.record(&entry(&format!("s{n}"), "/d", EntryFate::Skipped));
         }
-        for n in 0..11 {
+        for n in 0..6 {
             log.record(&entry(&format!("r{n}"), "/d", EntryFate::Replaced));
         }
 
         let lines = log.lines(&completed());
 
-        assert_eq!(lines.len(), 22);
-        assert_eq!(lines[9], "Skipped s9 from /s to /d: already exists");
-        assert_eq!(lines[10], "Skipped 2 more entries from /s to /d");
-        assert_eq!(lines[11], "Replaced r0 from /s to /d");
-        assert_eq!(lines[20], "Replaced r9 from /s to /d");
-        assert_eq!(lines[21], "Replaced 1 more entry from /s to /d");
+        assert_eq!(lines.len(), 12);
+        assert_eq!(lines[4], "Skipped s4 from /s to /d: already exists");
+        assert_eq!(lines[5], "Skipped 2 more entries from /s to /d");
+        assert_eq!(lines[6], "Replaced r0 from /s to /d");
+        assert_eq!(lines[10], "Replaced r4 from /s to /d");
+        assert_eq!(lines[11], "Replaced 1 more entry from /s to /d");
     }
 
     #[test]
     fn entries_of_an_archive_on_disk_go_to_its_directory_without_a_from() {
         let mut log = log(OperationKind::Extract { into_dir: true }, &["a.zip"]);
-        for n in 0..11 {
+        for n in 0..6 {
             log.record(&entry(
                 &format!("a.zip:/x{n}"),
                 "/d/a",
@@ -1237,7 +1238,7 @@ mod tests {
         let lines = log.lines(&completed());
 
         assert_eq!(lines[0], "Skipped a.zip:/x0 to /d/a: unsafe");
-        assert_eq!(lines[10], "Skipped 1 more entry from /s to /d");
+        assert_eq!(lines[5], "Skipped 1 more entry from /s to /d");
     }
 
     #[test]
@@ -1381,7 +1382,7 @@ mod tests {
     fn a_find_lists_what_it_could_not_read_and_where_it_stopped() {
         let mut log = log(OperationKind::Find, &["/s"]);
         log.set_pattern("*.txt".to_owned());
-        for n in 0..11 {
+        for n in 0..6 {
             log.record(&OperationEvent::Unreadable {
                 path: PathBuf::from(format!("/s/x{n}")),
                 error: IoError::new("denied"),
@@ -1393,11 +1394,11 @@ mod tests {
         };
 
         let lines = log.lines(&found(true));
-        assert_eq!(lines.len(), 12);
+        assert_eq!(lines.len(), 7);
         assert_eq!(lines[0], "Skipped /s/x0: denied");
-        assert_eq!(lines[10], "Skipped 1 more entry in /s");
-        assert_eq!(lines[11], "Find stopped at 1 match for \"*.txt\" in /s");
-        assert_eq!(log.lines(&found(false)).len(), 11);
+        assert_eq!(lines[5], "Skipped 1 more entry in /s");
+        assert_eq!(lines[6], "Find stopped at 1 match for \"*.txt\" in /s");
+        assert_eq!(log.lines(&found(false)).len(), 6);
         assert_eq!(log.lines(&Outcome::Cancelled), ["Find cancelled"]);
     }
 
@@ -1450,7 +1451,7 @@ mod tests {
     #[test]
     fn a_temporary_extraction_lists_what_it_skipped_before_saying_it_did_not_start() {
         let mut edit = temp(TempUse::Edit, &["c.txt"]);
-        for n in 0..11 {
+        for n in 0..6 {
             edit.record(&entry(
                 &format!("x{n}"),
                 "/tmp/w",
@@ -1459,14 +1460,14 @@ mod tests {
         }
         let two = temp(TempUse::Start("$term".to_owned()), &["b.txt", "c.txt"]);
 
-        let lines = edit.lines(&Outcome::Completed { skipped: 11 });
-        assert_eq!(lines.len(), 12);
+        let lines = edit.lines(&Outcome::Completed { skipped: 6 });
+        assert_eq!(lines.len(), 7);
         assert_eq!(lines[0], "Skipped a.zip:/dir/x0: unsafe");
-        assert_eq!(lines[9], "Skipped a.zip:/dir/x9: unsafe");
-        assert_eq!(lines[10], "Skipped 1 more entry in a.zip:/dir");
+        assert_eq!(lines[4], "Skipped a.zip:/dir/x4: unsafe");
+        assert_eq!(lines[5], "Skipped 1 more entry in a.zip:/dir");
         assert_eq!(
-            lines[11],
-            "Cannot edit a.zip:/dir/c.txt: 11 entries were skipped"
+            lines[6],
+            "Cannot edit a.zip:/dir/c.txt: 6 entries were skipped"
         );
         assert_eq!(
             two.lines(&Outcome::Completed { skipped: 1 }),
