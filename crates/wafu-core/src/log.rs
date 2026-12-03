@@ -53,8 +53,10 @@ impl Log {
         self.extend(vec![line]);
     }
 
-    /// Adds lines in order, in one pass over the lines kept.
     pub fn extend(&mut self, lines: Vec<String>) {
+        if lines.is_empty() {
+            return;
+        }
         let excess = (self.lines.len() + lines.len()).saturating_sub(self.max_lines);
         let dropped = excess.min(self.lines.len());
         if dropped > 0 {
@@ -371,10 +373,10 @@ mod tests {
     fn lines_added_at_once_beyond_the_limit_keep_the_last_of_them() {
         let mut log = log_with(2, 3);
 
-        log.extend((0..MAX_LINES + 2).map(|i| i.to_string()).collect());
+        log.extend((0..MAX_LINES + 2).map(|i| format!("n{i}")).collect());
 
         assert_eq!(log.lines().len(), MAX_LINES);
-        assert_eq!(&*log.lines()[0], "2");
+        assert_eq!(&*log.lines()[0], "n2");
     }
 
     #[test]
@@ -408,6 +410,7 @@ mod tests {
         let before = log.lines();
 
         log.scroll_up();
+        log.extend(Vec::new());
         assert!(Arc::ptr_eq(&before, &log.lines()));
 
         log.push("c".to_owned());
