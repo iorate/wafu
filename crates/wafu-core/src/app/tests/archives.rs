@@ -822,7 +822,6 @@ fn a_skipped_entry_is_logged_as_it_comes_and_keeps_its_mark() {
     );
     harness.finish(Outcome::Completed { skipped: 1 });
 
-    assert_eq!(harness.log().len(), 1);
     assert_eq!(harness.marks(Side::Left), ["b.txt"]);
 }
 

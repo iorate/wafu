@@ -419,8 +419,6 @@ impl OperationLog {
         }
     }
 
-    // The line for an entry that was left out or met a conflict, logged as
-    // the event comes in.
     pub(crate) fn entry_line(&self, event: &OperationEvent) -> Option<String> {
         match event {
             OperationEvent::Entry {
@@ -1136,6 +1134,10 @@ mod tests {
             line("docs/n1", EntryFate::Renamed(OsString::from("n1 (2)"))).unwrap(),
             "Renamed docs/n1 \u{2192} docs/n1 (2) from /s to /d"
         );
+        assert_eq!(
+            line("n2", EntryFate::Renamed(OsString::from("n2 (2)"))).unwrap(),
+            "Renamed n2 \u{2192} n2 (2) from /s to /d"
+        );
     }
 
     #[test]
@@ -1359,7 +1361,7 @@ mod tests {
     }
 
     #[test]
-    fn a_temporary_extraction_lists_what_it_skipped_before_saying_it_did_not_start() {
+    fn a_temporary_extraction_says_what_it_skipped_and_that_it_did_not_start() {
         let edit = temp(TempUse::Edit, &["c.txt"]);
         let skipped = entry("x", "/tmp/w", EntryFate::Unwritable(IoError::new("unsafe")));
         let two = temp(TempUse::Start("$term".to_owned()), &["b.txt", "c.txt"]);
@@ -1367,6 +1369,10 @@ mod tests {
         assert_eq!(
             edit.entry_line(&skipped).unwrap(),
             "Skipped a.zip:/dir/x: unsafe"
+        );
+        assert_eq!(
+            edit.entry_line(&entry("x", "/tmp/w", EntryFate::Skipped)),
+            None
         );
         assert_eq!(
             edit.lines(&Outcome::Completed { skipped: 2 }),
