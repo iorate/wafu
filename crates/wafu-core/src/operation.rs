@@ -123,6 +123,11 @@ pub enum OperationEvent {
     ItemPartly {
         index: usize,
     },
+    /// The operation stopped before the end of `sources[index]`, having
+    /// handled something under it. Making directories alone does not count.
+    ItemStopped {
+        index: usize,
+    },
     /// An entry under `sources[item]` was left out, or met a conflict that was
     /// settled. `path` is relative to where the sources are: the directory
     /// holding `sources[item]` for [`Sources::Paths`], the `path` of
@@ -337,6 +342,7 @@ pub(crate) struct OperationLog {
     output: Option<PathBuf>,
     pattern: Option<String>,
     done: Vec<bool>,
+    stopped: Vec<bool>,
     written: Option<(PathBuf, bool)>,
     // The `Skipped` lines logged.
     skipped: usize,
@@ -358,6 +364,7 @@ impl OperationLog {
             from,
             dest,
             done: vec![false; names.len()],
+            stopped: vec![false; names.len()],
             names,
             pasted: None,
             output: None,
@@ -398,6 +405,11 @@ impl OperationLog {
             OperationEvent::ItemDone { index } | OperationEvent::ItemPartly { index } => {
                 if let Some(done) = self.done.get_mut(*index) {
                     *done = true;
+                }
+            }
+            OperationEvent::ItemStopped { index } => {
+                if let Some(stopped) = self.stopped.get_mut(*index) {
+                    *stopped = true;
                 }
             }
             OperationEvent::Output { path, replace } => {
@@ -512,16 +524,20 @@ impl OperationLog {
                 let past = self.words().1;
                 let whereabouts = self.whereabouts(place);
                 lines.extend(reason);
-                let done: Vec<_> = names
-                    .iter()
-                    .zip(&self.done)
-                    .filter_map(|(name, &done)| done.then_some(name))
-                    .collect();
+                let done = pick(&names, &self.done);
                 if !done.is_empty() {
                     lines.push(format!(
                         "{past} {}{whereabouts}{}",
                         Subject(&done),
                         self.skipped_note()
+                    ));
+                }
+                let stopped = pick(&names, &self.stopped);
+                if !stopped.is_empty() {
+                    lines.push(format!(
+                        "Partly {} {}{whereabouts}",
+                        past.to_lowercase(),
+                        Subject(&stopped)
                     ));
                 }
             }
@@ -806,6 +822,14 @@ pub(crate) fn plural(count: usize, one: &'static str, many: &'static str) -> &'s
     if count == 1 { one } else { many }
 }
 
+fn pick<'a>(names: &'a [String], flags: &[bool]) -> Vec<&'a String> {
+    names
+        .iter()
+        .zip(flags)
+        .filter_map(|(name, &flag)| flag.then_some(name))
+        .collect()
+}
+
 // Swaps the name as text, which keeps the separators the path came with:
 // those of a place inside an archive are not the platform's.
 fn renamed(path: &str, name: &OsStr) -> String {
@@ -905,7 +929,8 @@ mod tests {
 
     #[test]
     fn a_stop_is_said_before_what_was_done() {
-        let log = done(log(OperationKind::Copy, &["a", "b", "c"]), &[0]);
+        let mut log = done(log(OperationKind::Copy, &["a", "b", "c"]), &[0]);
+        log.record(&OperationEvent::ItemStopped { index: 1 });
         let failed = failed_entry(1, &Path::new("b").join("x"), false);
 
         assert_eq!(
@@ -917,11 +942,16 @@ mod tests {
                 )
                 .as_str(),
                 "Copied a from /s to /d",
+                "Partly copied b from /s to /d",
             ]
         );
         assert_eq!(
             log.lines(&Outcome::Cancelled),
-            ["Copy cancelled", "Copied a from /s to /d"]
+            [
+                "Copy cancelled",
+                "Copied a from /s to /d",
+                "Partly copied b from /s to /d",
+            ]
         );
     }
 

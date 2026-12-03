@@ -248,6 +248,24 @@ fn an_item_partly_done_keeps_its_mark_and_is_summed_up_with_what_was_skipped() {
 }
 
 #[test]
+fn an_item_the_operation_stopped_in_keeps_its_mark_and_is_logged_as_partly_done() {
+    let mut harness = copying();
+
+    harness.operation(OperationEvent::ItemStopped { index: 0 });
+    harness.finish(Outcome::Cancelled);
+
+    assert_eq!(harness.marks(Side::Left), ["a", "c"]);
+    assert_eq!(
+        harness.log().last().cloned(),
+        Some(format!(
+            "Partly copied a from {} to {}",
+            shown_place(LEFT),
+            shown_place(RIGHT)
+        ))
+    );
+}
+
+#[test]
 fn a_conflict_opens_the_choices_and_letters_answer_them() {
     let mut harness = copying();
 

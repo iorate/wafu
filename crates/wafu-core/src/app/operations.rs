@@ -407,6 +407,7 @@ impl App {
                 }
             }
             OperationEvent::ItemPartly { .. }
+            | OperationEvent::ItemStopped { .. }
             | OperationEvent::Entry { .. }
             | OperationEvent::Output { .. }
             | OperationEvent::Unreadable { .. } => {}

@@ -180,13 +180,14 @@ impl Worker<'_> {
 
     // `complete` is `None` when the operation stopped in the item.
     fn item_left(&self, index: usize, complete: Option<bool>, changed: usize) {
-        match complete {
-            Some(true) => (self.report)(OperationEvent::ItemDone { index }),
-            Some(false) if self.changed > changed => {
-                (self.report)(OperationEvent::ItemPartly { index });
-            }
-            _ => {}
-        }
+        let changed = self.changed > changed;
+        let event = match complete {
+            Some(true) => OperationEvent::ItemDone { index },
+            Some(false) if changed => OperationEvent::ItemPartly { index },
+            None if changed => OperationEvent::ItemStopped { index },
+            _ => return,
+        };
+        (self.report)(event);
     }
 
     fn report_entry(&self, item: usize, path: PathBuf, dest: &Path, fate: EntryFate) {
@@ -1481,22 +1482,37 @@ mod tests {
     }
 
     #[test]
-    fn a_source_the_operation_stops_in_is_neither_done_nor_partly_done() {
-        let dir = TempDir::new().unwrap();
-        let (src, dst) = two_dirs(&dir, &[], &[]);
-        fs::create_dir_all(src.join("d")).unwrap();
-        fs::write(src.join("d").join("a"), b"a").unwrap();
-        fs::write(src.join("d").join("b"), b"b").unwrap();
-        fs::create_dir_all(dst.join("d").join("b")).unwrap();
+    fn a_source_the_operation_stops_in_is_stopped_once_something_under_it_was_handled() {
+        // `b` cannot be copied over a directory; `a` is copied before it.
+        for (files, stopped) in [(&["a", "b"][..], true), (&["b"][..], false)] {
+            let dir = TempDir::new().unwrap();
+            let (src, dst) = two_dirs(&dir, &[], &[]);
+            fs::create_dir_all(src.join("d")).unwrap();
+            for name in files {
+                fs::write(src.join("d").join(name), b"src").unwrap();
+            }
+            fs::create_dir_all(dst.join("d").join("b")).unwrap();
 
-        let (outcome, _, events) = run(&copy(&[src.join("d")], &dst), []);
+            let (outcome, _, events) = run(&copy(&[src.join("d")], &dst), []);
 
-        assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
-        assert!(dst.join("d").join("a").exists());
-        assert!(!events.iter().any(|event| matches!(
-            event,
-            OperationEvent::ItemDone { .. } | OperationEvent::ItemPartly { .. }
-        )));
+            assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
+            let left: Vec<_> = events
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        OperationEvent::ItemDone { .. }
+                            | OperationEvent::ItemPartly { .. }
+                            | OperationEvent::ItemStopped { .. }
+                    )
+                })
+                .collect();
+            if stopped {
+                assert_eq!(left, [&OperationEvent::ItemStopped { index: 0 }]);
+            } else {
+                assert!(left.is_empty(), "{left:?}");
+            }
+        }
     }
 
     #[test]

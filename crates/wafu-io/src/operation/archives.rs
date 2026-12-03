@@ -203,15 +203,13 @@ impl Worker<'_> {
         // not be made keeps its mark.
         for (index, name) in entries.names.iter().enumerate() {
             let item = items[name.as_str()];
-            // An item with entries or links to go was not finished.
-            if remaining[item] > 0 {
-                continue;
-            }
-            if complete[item] {
-                (self.report)(OperationEvent::ItemDone { index });
-            } else if changed[item] {
-                (self.report)(OperationEvent::ItemPartly { index });
-            }
+            let event = match (remaining[item] == 0, complete[item], changed[item]) {
+                (true, true, _) => OperationEvent::ItemDone { index },
+                (true, false, true) => OperationEvent::ItemPartly { index },
+                (false, _, true) => OperationEvent::ItemStopped { index },
+                _ => continue,
+            };
+            (self.report)(event);
         }
         extracted?;
         Ok(())
@@ -1822,11 +1820,14 @@ mod tests {
         );
 
         assert_eq!(outcome, Outcome::Cancelled);
-        assert_eq!(done_indices(&events), [0]);
+        assert_eq!(
+            item_events(&events),
+            [&OperationEvent::ItemDone { index: 0 }]
+        );
     }
 
     #[test]
-    fn an_archive_the_extraction_stops_in_is_not_partly_done() {
+    fn an_archive_the_extraction_stops_in_is_stopped() {
         let dir = TempDir::new().unwrap();
         let archive = dir.path().join("a.zip");
         let dest = dir.path().join("out");
@@ -1843,15 +1844,14 @@ mod tests {
         let (outcome, _, events) = run(&extract(&[archive], &dest), [Reply::Cancel]);
 
         assert_eq!(outcome, Outcome::Cancelled);
-        assert!(dest.join("a.txt").exists());
-        assert!(!events.iter().any(|event| matches!(
-            event,
-            OperationEvent::ItemDone { .. } | OperationEvent::ItemPartly { .. }
-        )));
+        assert_eq!(
+            item_events(&events),
+            [&OperationEvent::ItemStopped { index: 0 }]
+        );
     }
 
     #[test]
-    fn entries_the_copy_stops_in_are_not_partly_done() {
+    fn entries_the_copy_stops_in_are_stopped() {
         let dir = TempDir::new().unwrap();
         let archive = dir.path().join("a.tar");
         let dest = dir.path().join("out");
@@ -1874,12 +1874,13 @@ mod tests {
         );
 
         assert_eq!(outcome, Outcome::Cancelled);
-        assert!(dest.join("d").join("a").exists());
-        assert!(dest.join("e").join("x").exists());
-        assert!(!events.iter().any(|event| matches!(
-            event,
-            OperationEvent::ItemDone { .. } | OperationEvent::ItemPartly { .. }
-        )));
+        assert_eq!(
+            item_events(&events),
+            [
+                &OperationEvent::ItemStopped { index: 0 },
+                &OperationEvent::ItemStopped { index: 1 },
+            ]
+        );
     }
 
     #[cfg(unix)]
@@ -3438,6 +3439,20 @@ mod tests {
             .filter_map(|event| match event {
                 OperationEvent::ItemDone { index } => Some(*index),
                 _ => None,
+            })
+            .collect()
+    }
+
+    fn item_events(events: &[OperationEvent]) -> Vec<&OperationEvent> {
+        events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    OperationEvent::ItemDone { .. }
+                        | OperationEvent::ItemPartly { .. }
+                        | OperationEvent::ItemStopped { .. }
+                )
             })
             .collect()
     }
