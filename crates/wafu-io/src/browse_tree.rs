@@ -39,7 +39,9 @@ pub(crate) fn pick_directory_in_tree(
         // Not `BIF_RETURNONLYFSDIRS`: it drops the folder of the WSL
         // distributions from the tree, after which preselecting a directory
         // in WSL fails intermittently and the folder cannot be the root.
-        // `on_message` keeps OK to the directories instead.
+        // An `IFolderFilter` that hides the items without a path brings the
+        // same failure back, so they stay in the tree, and `on_message`
+        // keeps OK to the directories instead.
         ulFlags: BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON,
         lpfn: Some(on_message),
         lParam: LPARAM(selected.as_ref().map_or(0, |path| path.as_ptr() as isize)),
