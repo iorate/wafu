@@ -114,7 +114,8 @@ fn spawn_elevated(exe: &Path, args: &[OsString]) -> std::io::Result<()> {
     };
     // SAFETY: `info` is fully initialized, and the strings it points to
     // outlive the call.
-    unsafe { ShellExecuteExW(&raw mut info) }.map_err(std::io::Error::other)
+    unsafe { ShellExecuteExW(&raw mut info) }?;
+    Ok(())
 }
 
 #[cfg(not(windows))]
