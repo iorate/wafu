@@ -306,6 +306,15 @@ pub enum Effect {
         dir: PathBuf,
         request: RequestId,
     },
+    /// Opens the OS's directory tree from `root`, with `selected` selected
+    /// if it is given and under the root (Windows only); it reports through
+    /// `IoEvent::DirectoryPicked`, or `IoEvent::TreeRootFailed` when the root
+    /// cannot be found.
+    PickDirectoryInTree {
+        root: TreeRoot,
+        selected: Option<PathBuf>,
+        request: RequestId,
+    },
 }
 
 /// What text [`Effect::Clipboard`] puts on the clipboard, for the log line
@@ -329,6 +338,35 @@ pub enum MenuAnchor {
     Pointer,
     /// Below a display row of a pane, for the keyboard.
     Row { side: Side, row: usize },
+}
+
+/// Where [`Effect::PickDirectoryInTree`] roots its tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeRoot {
+    Desktop,
+    Network,
+    /// The distributions of WSL.
+    Linux,
+}
+
+impl TreeRoot {
+    /// The text shown above the tree, worded as a popup title.
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Desktop => "Browse (tree)",
+            Self::Network => "Browse (network)",
+            Self::Linux => "Browse (Linux)",
+        }
+    }
+}
+
+/// Why the root of a directory tree could not be found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeRootError {
+    /// The root is [`TreeRoot::Linux`] and WSL is not installed.
+    NoWsl,
+    Failed(IoError),
 }
 
 /// What to read for a preview: a file, or one entry of an archive.
@@ -531,6 +569,12 @@ pub enum IoEvent {
     DirectoryPicked {
         request: RequestId,
         path: Option<PathBuf>,
+    },
+    /// The directory tree was not shown, since its root could not be found.
+    TreeRootFailed {
+        request: RequestId,
+        root: TreeRoot,
+        error: TreeRootError,
     },
 }
 
@@ -855,15 +899,23 @@ impl App {
             Command::GoToPath => self.open_input(InputKind::GoToPath {
                 dir: self.active_pane().location().base.clone(),
             }),
-            Command::Browse => self.browse(effects),
+            Command::Browse => self.browse(None, effects),
+            Command::BrowseTree
+            | Command::BrowseNetwork
+            | Command::BrowseLinux
+            | Command::NewWindowAsAdmin
+                if self.os != Os::Windows =>
+            {
+                self.log.push(AppError::WindowsOnly { command }.to_string());
+            }
+            Command::BrowseTree => self.browse(Some(TreeRoot::Desktop), effects),
+            Command::BrowseNetwork => self.browse(Some(TreeRoot::Network), effects),
+            Command::BrowseLinux => self.browse(Some(TreeRoot::Linux), effects),
             Command::Find => self.open_find(),
             Command::Bookmarks => self.open_bookmarks(),
             Command::History => self.open_history(),
             Command::EditConfig => self.edit_config(effects),
             Command::NewWindow => self.new_window(false, effects),
-            Command::NewWindowAsAdmin if self.os != Os::Windows => {
-                self.log.push(AppError::WindowsOnly { command }.to_string());
-            }
             Command::NewWindowAsAdmin => self.new_window(true, effects),
             Command::Quit => self.quit(true, effects),
             Command::QuitWithoutSaving => self.quit(false, effects),
@@ -1067,6 +1119,11 @@ impl App {
             IoEvent::DirectoryPicked { request, path } => {
                 self.directory_picked(request, path, effects);
             }
+            IoEvent::TreeRootFailed {
+                request,
+                root,
+                error,
+            } => self.tree_root_failed(request, root, error, effects),
         }
     }
 

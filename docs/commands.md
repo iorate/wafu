@@ -21,7 +21,10 @@ To bind keys to these commands, see [`[keys]`](configuration.md#keys). A command
 | `go_root` | `/` | Go to the root directory, or to the root of the archive the active pane is in |
 | `go_home` | `~` | Go to the home directory |
 | `go_to_path` | `Shift+J` | Go to a typed path |
-| `browse` | `T` | Go to a directory picked in the OS's directory dialog |
+| `browse` | `B` | Go to a directory picked in the OS's directory dialog |
+| `browse_tree` | `T` | Go to a directory picked in the OS's directory tree (Windows only) |
+| `browse_network` | `Shift+T` | Go to a directory picked in the OS's directory tree of the network (Windows only) |
+| `browse_linux` | `Ctrl+Shift+T` | Go to a directory picked in the OS's directory tree of the WSL distributions (Windows only) |
 | `find` | `Shift+F` | Find the items below the active pane's directory that match a glob pattern and go to the one picked |
 | `bookmarks` | `J` | Go to the bookmark picked from the list |
 | `history` | `H` | Go to a directory picked from the history of the active or the other pane |

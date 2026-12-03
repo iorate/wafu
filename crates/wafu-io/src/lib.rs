@@ -6,6 +6,8 @@
 
 mod archive;
 #[cfg(windows)]
+mod browse_tree;
+#[cfg(windows)]
 mod color_scheme;
 #[cfg(windows)]
 mod com;
