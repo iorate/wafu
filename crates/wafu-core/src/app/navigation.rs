@@ -857,9 +857,8 @@ impl App {
         let request = self.next_request_id();
         effects.push(match root {
             None => Effect::PickDirectory { dir, request },
-            // A tree of the network or of WSL is a way into it, so it opens
-            // at its root; the tree of the desktop covers the place the pane
-            // is in.
+            // The trees of the network and of WSL are ways into them, so
+            // they open at their root.
             Some(root) => Effect::PickDirectoryInTree {
                 root,
                 selected: (root == TreeRoot::Desktop).then_some(dir),

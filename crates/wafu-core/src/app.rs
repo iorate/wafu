@@ -307,8 +307,9 @@ pub enum Effect {
         request: RequestId,
     },
     /// Opens the OS's directory tree from `root`, with `selected` selected
-    /// (Windows only); it reports through `IoEvent::DirectoryPicked`, or
-    /// `IoEvent::TreeRootFailed` when the root cannot be found.
+    /// if it is given and under the root (Windows only); it reports through
+    /// `IoEvent::DirectoryPicked`, or `IoEvent::TreeRootFailed` when the root
+    /// cannot be found.
     PickDirectoryInTree {
         root: TreeRoot,
         selected: Option<PathBuf>,

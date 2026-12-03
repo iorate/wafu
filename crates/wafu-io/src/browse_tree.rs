@@ -35,9 +35,9 @@ pub(crate) fn pick_directory_in_tree(
         pidlRoot: root_pidl,
         pszDisplayName: PWSTR(display_name.as_mut_ptr()),
         // Not `BIF_RETURNONLYFSDIRS`: it drops the folder of the WSL
-        // distributions from the tree, after which selecting a directory in
-        // WSL fails about every other time and the folder cannot be the
-        // root. `on_message` keeps OK to the directories instead.
+        // distributions from the tree, after which preselecting a directory
+        // in WSL fails intermittently and the folder cannot be the root.
+        // `on_message` keeps OK to the directories instead.
         ulFlags: BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON,
         lpfn: Some(on_message),
         lParam: LPARAM(selected.as_ref().map_or(0, |path| path.as_ptr() as isize)),
@@ -118,7 +118,6 @@ unsafe extern "system" fn on_message(
             unsafe { SendMessageW(hwnd, BFFM_SETSELECTIONW, Some(WPARAM(1)), Some(selected)) };
         }
         BFFM_SELCHANGED => {
-            // The dialog enables OK on every item, with a path or not.
             let enable = path_of(lparam.0 as *const ITEMIDLIST).is_some();
             // SAFETY: `hwnd` is the dialog; the message takes no pointers.
             unsafe { SendMessageW(hwnd, BFFM_ENABLEOK, None, Some(LPARAM(isize::from(enable)))) };
