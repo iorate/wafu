@@ -1832,7 +1832,7 @@ mod tests {
                     runtime.run(Effect::OperationReply(Reply::Overwrite { all: false }));
                 }
                 IoEvent::Operation(wafu_core::OperationEvent::Finished(outcome)) => {
-                    assert!(matches!(outcome, wafu_core::Outcome::Completed { .. }));
+                    assert_eq!(outcome, wafu_core::Outcome::Completed);
                     break;
                 }
                 _ => {}
@@ -1925,7 +1925,7 @@ mod tests {
             if let IoEvent::Operation(wafu_core::OperationEvent::Finished(outcome)) =
                 events.recv_timeout(TIMEOUT).unwrap()
             {
-                assert!(matches!(outcome, wafu_core::Outcome::Completed { .. }));
+                assert_eq!(outcome, wafu_core::Outcome::Completed);
                 break;
             }
         }

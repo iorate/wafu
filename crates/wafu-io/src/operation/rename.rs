@@ -238,7 +238,7 @@ mod tests {
 
         let (outcome, _) = run(&dir, &[("a.txt", "A.txt")], |_| None);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(names(&dir), ["A.txt"]);
     }
 
@@ -252,7 +252,7 @@ mod tests {
             |_| None,
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(content(&dir, "002"), "001");
         assert_eq!(content(&dir, "003"), "002");
         assert_eq!(content(&dir, "004"), "003");
@@ -270,7 +270,7 @@ mod tests {
             |_| None,
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(items_done(&events), [1, 0]);
         assert_eq!(content(&dir, "x"), "\u{304b}\u{3099}");
     }
@@ -281,7 +281,7 @@ mod tests {
 
         let (outcome, events) = run(&dir, &[("a", "b"), ("b", "c"), ("c", "a")], |_| None);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(content(&dir, "b"), "a");
         assert_eq!(content(&dir, "c"), "b");
         assert_eq!(content(&dir, "a"), "c");
@@ -411,7 +411,7 @@ mod tests {
             matches!(event, OperationEvent::Progress { .. }).then_some(Reply::Cancel)
         });
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(content(&dir, "a"), "b");
     }
 

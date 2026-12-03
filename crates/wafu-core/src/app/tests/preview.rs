@@ -460,7 +460,7 @@ fn e_on_an_archive_entry_extracts_it_with_the_preview_password_and_then_starts_t
     );
 
     harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     assert!(matches!(
         harness.take_effects().as_slice(),

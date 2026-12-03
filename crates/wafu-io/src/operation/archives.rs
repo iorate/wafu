@@ -490,8 +490,7 @@ impl Worker<'_> {
         self.report_written(self.item, path, &extraction.dest, written);
     }
 
-    fn skip_entry(&mut self, item: usize, path: PathBuf, dest: &Path, error: &io::Error) {
-        self.skipped += 1;
+    fn skip_entry(&self, item: usize, path: PathBuf, dest: &Path, error: &io::Error) {
         let fate = EntryFate::Unwritable(IoError::new(error.to_string()));
         self.report_entry(item, path, dest, fate);
     }
@@ -1168,7 +1167,7 @@ mod tests {
         let (outcome, done, events) =
             run(&copy_entries(&archive, &[], &["d", "top.txt"], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 4);
         assert_eq!(fs::read(dest.join("d").join("f.txt")).unwrap(), b"hello");
         assert_eq!(
@@ -1220,7 +1219,7 @@ mod tests {
             (0..4).map(|_| Reply::Overwrite { all: false }),
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 4);
         let asked: Vec<PathBuf> = events
             .iter()
@@ -1279,7 +1278,7 @@ mod tests {
 
         let outcome = worker.run(&spec);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(worker.done, 4);
         assert_eq!(fs::read(dest.join("same1")).unwrap(), b"data");
         assert_eq!(fs::read(dest.join("same2")).unwrap(), b"data");
@@ -1309,7 +1308,7 @@ mod tests {
 
         let (outcome, done, _) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         for name in ["orig", "same"] {
             let path = dest.join(name);
@@ -1336,7 +1335,7 @@ mod tests {
 
         let (outcome, done, _) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         let ro = dest.join("ro");
         assert_eq!(fs::read(ro.join("f.txt")).unwrap(), b"f");
@@ -1363,7 +1362,7 @@ mod tests {
 
         let (outcome, _, _) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(modified_of(&dest.join("d")), modified);
     }
 
@@ -1385,7 +1384,7 @@ mod tests {
 
         let (outcome, _, _) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(
             fs::metadata(&private).unwrap().permissions().mode() & 0o7777,
             0o700
@@ -1413,7 +1412,7 @@ mod tests {
 
         let (outcome, _, _) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(mode(&dest.join("new/run.sh")), mode(&probe));
         assert_eq!(mode(&dest.join("new")), mode(&probe));
     }
@@ -1432,7 +1431,7 @@ mod tests {
 
         let (outcome, done, events) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert_eq!(
             fs::read(dest.join("x").join("y").join("z.txt")).unwrap(),
@@ -1468,7 +1467,7 @@ mod tests {
 
         let (outcome, done, _) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 3);
         assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"a");
         assert_eq!(fs::read(dest.join("d").join("b.txt")).unwrap(), b"b");
@@ -1492,7 +1491,7 @@ mod tests {
 
         let (outcome, done, events) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert_eq!(done_indices(&events), [0]);
         assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"a");
@@ -1521,7 +1520,7 @@ mod tests {
 
         let (outcome, done, _) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"two");
         assert_eq!(fs::read(dest.join("b.txt")).unwrap(), b"b");
@@ -1543,7 +1542,7 @@ mod tests {
 
         let (outcome, done, _) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         assert_eq!(fs::read(dest.join("d").join("x")).unwrap(), b"x");
     }
@@ -1568,7 +1567,7 @@ mod tests {
 
         let (outcome, done, events) = run(&extract_into_dirs(&[a, b], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         assert_eq!(fs::read(dest.join("a").join("x.txt")).unwrap(), b"x");
         assert_eq!(fs::read(dest.join("b").join("y.txt")).unwrap(), b"y");
@@ -1587,7 +1586,7 @@ mod tests {
 
         let (outcome, done, _) = run(&spec, []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         let archive = dest.join("x.tar.gz");
         assert_eq!(
@@ -1600,7 +1599,7 @@ mod tests {
         fs::create_dir(&out).unwrap();
         let (outcome, _, _) = run(&extract_into_dirs(std::slice::from_ref(&archive), &out), []);
 
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(
             fs::read(out.join("x").join("d").join("f.txt")).unwrap(),
             b"hello"
@@ -1617,7 +1616,7 @@ mod tests {
 
         let (outcome, done, _) = run(&extract_into_dirs(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 0);
         assert!(dest.join("a").is_dir());
     }
@@ -1708,7 +1707,7 @@ mod tests {
             ],
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"new");
         assert_eq!(fs::read(dest.join("b.txt")).unwrap(), b"old");
@@ -1849,7 +1848,7 @@ mod tests {
 
             let (outcome, done, events) = run(&extract(std::slice::from_ref(&archive), &dest), []);
 
-            assert_eq!(outcome, Outcome::Completed { skipped: 1 }, "{name}");
+            assert_eq!(outcome, Outcome::Completed, "{name}");
             assert_eq!(done, 1);
             assert_eq!(
                 skipped_errors(&events),
@@ -1902,7 +1901,7 @@ mod tests {
 
         let (outcome, done, events) = run(&extract(std::slice::from_ref(&archive), &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 3 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         let skipped: Vec<(PathBuf, String)> = events
             .iter()
@@ -1956,7 +1955,7 @@ mod tests {
 
         let (outcome, done, events) = run(&extract(std::slice::from_ref(&archive), &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert_eq!(
             skipped_errors(&events),
@@ -1981,7 +1980,7 @@ mod tests {
 
         let (outcome, done, events) = run(&copy_entries(&archive, &[], &["d", "e.txt"], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert_eq!(
             skipped_errors(&events),
@@ -2007,7 +2006,7 @@ mod tests {
 
         let (outcome, done, _) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         assert_eq!(
             fs::read_link(dest.join("link")).unwrap(),
@@ -2037,7 +2036,7 @@ mod tests {
             [Reply::Overwrite { all: false }],
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         assert_eq!(
             fs::read_link(dest.join("l")).unwrap(),
@@ -2093,7 +2092,7 @@ mod tests {
 
         let (outcome, done, events) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 0);
         assert_eq!(
             skipped_errors(&events),
@@ -2139,9 +2138,10 @@ mod tests {
 
         let (outcome, _, events) = run(&extract(std::slice::from_ref(&archive), &dest), []);
 
-        assert!(
-            matches!(outcome, Outcome::Completed { .. }),
-            "{outcome:?}, skipped {:?}",
+        assert_eq!(
+            outcome,
+            Outcome::Completed,
+            "skipped {:?}",
             skipped_errors(&events)
         );
         assert!(fs::symlink_metadata(dest.join("l")).unwrap().is_symlink());
@@ -2160,7 +2160,7 @@ mod tests {
 
         let (outcome, _, events) = run(&extract(std::slice::from_ref(&archive), &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(fs::read(dest.join("f.txt")).unwrap(), b"f");
         assert_eq!(skipped_errors(&events), [LONG_TARGET]);
     }
@@ -2184,7 +2184,7 @@ mod tests {
 
         let (outcome, done, events) = run(&copy_entries(&archive, &[], &["d"], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         assert_eq!(skipped_errors(&events).len(), 1);
         assert_eq!(done_indices(&events), Vec::<usize>::new());
@@ -2212,9 +2212,10 @@ mod tests {
             }
             builder.into_inner().unwrap().flush().unwrap();
 
-            let (outcome, _, _) = run(&extract(&[archive], &dest), []);
+            let (outcome, _, events) = run(&extract(&[archive], &dest), []);
 
-            assert_eq!(outcome, Outcome::Completed { skipped: 1 }, "{case}");
+            assert_eq!(outcome, Outcome::Completed, "{case}");
+            assert_eq!(skipped_errors(&events).len(), 1, "{case}");
             assert!(dest.join("last.txt").exists(), "{case}");
         }
     }
@@ -2239,7 +2240,7 @@ mod tests {
 
         let (outcome, done, events) = run(&extract(std::slice::from_ref(&archive), &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 3 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert_eq!(
             skipped_errors(&events),
@@ -2275,7 +2276,7 @@ mod tests {
 
         let (outcome, done, _) = run(&extract(&[archive], &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         assert_eq!(
             fs::read_link(dest.join("link")).unwrap(),
@@ -2307,7 +2308,7 @@ mod tests {
             ],
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 2);
         let asked: Vec<bool> = events
             .iter()
@@ -2325,7 +2326,7 @@ mod tests {
             &copy_entries_with_password(&archive, &["a.txt"], &known, "secret"),
             [],
         );
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert!(
             !events
@@ -2419,7 +2420,7 @@ mod tests {
 
         let (outcome, done, events) = run(&spec, []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert_eq!(fs::read(dest.join("f.txt")).unwrap(), b"nested");
         assert!(matches!(
@@ -2458,7 +2459,7 @@ mod tests {
             ],
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(
             asked(&events),
             [(archive.clone(), 0, false), (archive.clone(), 0, true)]
@@ -2486,7 +2487,7 @@ mod tests {
             [Reply::Password("inner".to_owned())],
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(asked(&events), [(PathBuf::from("a.zip:/n.zip"), 1, false)]);
         assert_eq!(fs::read(dest.join("f.txt")).unwrap(), b"f");
     }
@@ -2526,7 +2527,7 @@ mod tests {
 
             let (outcome, done, _) = run(&extract_entries(entries, &dest, into_dir), []);
 
-            assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+            assert_eq!(outcome, Outcome::Completed);
             assert_eq!(done, 1);
             let unpacked = if into_dir { dest.join("n") } else { dest };
             assert_eq!(fs::read(unpacked.join("f.txt")).unwrap(), b"f");
@@ -2550,7 +2551,7 @@ mod tests {
 
         let (outcome, _, _) = run(&extract_entries(entries, &dest, true), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(fs::read(dest.join("m").join("f.txt")).unwrap(), b"f");
     }
 
@@ -2618,7 +2619,7 @@ mod tests {
 
         let (outcome, _, _) = run(&extract(&[archive], &dest), []);
 
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(fs::read(dest.join("d").join("f.txt")).unwrap(), b"hello");
     }
 
@@ -2660,7 +2661,7 @@ mod tests {
             [],
         );
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 5);
         assert_eq!(done_indices(&events), [0, 1]);
         let mut reader = open_archive(&dest.join("x.zip"), Some(ArchiveFormat::Zip)).unwrap();
@@ -2706,7 +2707,7 @@ mod tests {
 
         let (outcome, done, _) = run(&compress(&[src.join("link")], &dest, "x.zip", None), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         let mut reader = open_archive(&dest.join("x.zip"), Some(ArchiveFormat::Zip)).unwrap();
         let mut target = String::new();
@@ -2845,7 +2846,7 @@ mod tests {
 
         let (outcome, done, _) = run(&compress(&[src], &dest, "a.zip", Some("pw")), []);
 
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         let mut reader = open_archive(&dest.join("a.zip"), Some(ArchiveFormat::Zip)).unwrap();
         assert!(matches!(
@@ -2868,7 +2869,7 @@ mod tests {
             &compress(std::slice::from_ref(&src), &dest, "a.zip", None),
             [Reply::Skip { all: false }],
         );
-        assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 0);
         assert_eq!(fs::read(dest.join("a.zip")).unwrap(), b"old");
 
@@ -2876,7 +2877,7 @@ mod tests {
             &compress(std::slice::from_ref(&src), &dest, "a.zip", None),
             [Reply::Overwrite { all: false }],
         );
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         assert!(open_archive(&dest.join("a.zip"), Some(ArchiveFormat::Zip)).is_ok());
 
@@ -3130,7 +3131,7 @@ mod tests {
 
         let (outcome, done, events) = run(&spec, []);
 
-        assert!(matches!(outcome, Outcome::Completed { .. }));
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(done, 1);
         let Some(OperationEvent::TempDir(temp)) = events.first() else {
             panic!("expected TempDir first, got {events:?}");
@@ -3171,7 +3172,7 @@ mod tests {
         let link = fs::symlink_metadata(temp.join("d").join("l"));
         let file = fs::read(temp.join("d").join("f.txt"));
         fs::remove_dir_all(temp).unwrap();
-        assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(skipped_errors(&events), [LINK_IN_ARCHIVE]);
         assert_eq!(done_indices(&events), Vec::<usize>::new());
         assert!(link.is_err());
@@ -3208,10 +3209,10 @@ mod tests {
         assert_eq!(conflicts(&events), 0);
         assert_eq!(upper.unwrap(), b"upper");
         if case_ignored {
-            assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+            assert_eq!(outcome, Outcome::Completed);
             assert_eq!(skipped_errors(&events), [SAME_NAME]);
         } else {
-            assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+            assert_eq!(outcome, Outcome::Completed);
             assert_eq!(lower.unwrap(), b"lower");
         }
     }
@@ -3253,7 +3254,7 @@ mod tests {
         };
 
         let (outcome, _, _) = run(&extract(std::slice::from_ref(&archive), &dest), []);
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         let spec = OperationSpec {
             kind: OperationKind::ExtractToTemp,
             sources: Sources::Entries(entries(&archive, &[], &["run.command"], None)),
@@ -3292,7 +3293,7 @@ mod tests {
 
         let (outcome, _, _) = run(&extract(std::slice::from_ref(&archive), &dest), []);
 
-        assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+        assert_eq!(outcome, Outcome::Completed);
         assert_eq!(
             fs::read(zone_identifier(&dest.join("a.txt"))).unwrap(),
             ZONE

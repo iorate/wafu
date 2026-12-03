@@ -189,7 +189,7 @@ fn finished_items_lose_their_marks_and_skipped_ones_keep_them() {
     harness.operation(OperationEvent::ItemDone { index: 0 });
     assert_eq!(harness.marks(Side::Left), ["c"]);
 
-    harness.finish(Outcome::Completed { skipped: 1 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(harness.marks(Side::Left), ["c"]);
     assert_eq!(
@@ -690,7 +690,7 @@ fn delete_counts_several_targets_and_enter_confirms() {
 
     harness.operation(OperationEvent::ItemDone { index: 0 });
     harness.operation(OperationEvent::ItemDone { index: 1 });
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!("Deleted 2 items (a, b) from {}", shown_place(LEFT)))
@@ -747,7 +747,7 @@ fn trash_starts_at_once() {
     assert_eq!(harness.view().popup.unwrap().title, "Moving to trash");
 
     harness.operation(OperationEvent::ItemDone { index: 0 });
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!("Moved a from {} to the trash", shown_place(LEFT)))
@@ -2647,7 +2647,7 @@ fn a_paste_keeps_the_marks_of_the_pane_and_reads_again_only_where_it_pasted() {
     harness.take_effects();
 
     harness.operation(OperationEvent::ItemDone { index: 0 });
-    harness.finish(Outcome::Completed { skipped: 1 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(harness.marks(Side::Left), ["a"]);
     assert_eq!(
@@ -2721,7 +2721,7 @@ fn files_read_from_the_clipboard_during_an_operation_are_not_pasted() {
         result: Ok(vec![path(RIGHT, "x")]),
     }));
     assert_eq!(harness.take_effects(), vec![]);
-    harness.finish(Outcome::Completed { skipped: 0 });
+    harness.finish(Outcome::Completed);
 
     assert_eq!(
         harness.log(),
