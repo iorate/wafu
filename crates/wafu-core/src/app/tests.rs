@@ -3671,7 +3671,7 @@ fn info_uses_two_lines_splits_the_info_on_reload() {
 
     assert_eq!(
         harness.view().left.info,
-        ["0 dirs 1 file", "sort: name | hidden: off"]
+        ["1 file", "sort: name | hidden: off"]
     );
 }
 
