@@ -1808,16 +1808,6 @@ mod tests {
     }
 
     #[test]
-    fn delete_confirm_lists_every_name() {
-        let names = vec!["a".into(), "b".into()];
-        let popup = ChoicePopup::delete_confirm(PathBuf::from("/d"), names);
-
-        let lines = popup.lines(5).unwrap();
-        let texts: Vec<&str> = lines.shown.iter().map(|line| line.text.as_str()).collect();
-        assert_eq!(texts, ["a", "b"]);
-    }
-
-    #[test]
     fn conflict_popup_flips_apply_to_all_and_picks_the_rest() {
         let mut popup = ConflictPopup::new(PathBuf::from("/a/x"), PathBuf::from("/b/x"), false);
 

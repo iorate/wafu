@@ -2,7 +2,7 @@ use std::mem::{Discriminant, discriminant};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{App, Effect, MouseInput, Side};
+use super::{App, Effect, MouseInput, POPUP_ROWS_DEFAULT, Side};
 use crate::command::Command;
 use crate::compare::{CompareSpec, names_to_mark};
 use crate::error::AppError;
@@ -246,6 +246,10 @@ impl App {
         if before.map(|(kind, _, _)| kind) != after.map(|(kind, _, _)| kind) {
             self.popup_top = 0;
             self.popup_rows_reported = false;
+            // The most the UI gives a list of lines. An area left smaller by
+            // the popup before would show a list that fits as one that
+            // scrolls until the UI reports, and the popup would change height.
+            self.popup_line_rows = POPUP_ROWS_DEFAULT;
             self.popup_generation = self.popup_generation.wrapping_add(1);
         }
         self.show_popup_cursor();

@@ -476,10 +476,11 @@ export component PopupOverlay {
 
             if data.has-lines: Rectangle {
                 property <int> rows: root.lines-rows;
-                // Above a list, lines that all fit take only the rows they
-                // need. The rows are read from the layout: the core learns
-                // them a frame late, and the popup would open at one height
-                // and jump to another.
+                // Above a list, lines that all fit (`line-end` is 0) take
+                // only the rows they need, read from the layout: the core
+                // learns the rows a frame late, and the popup would open at
+                // one height and jump to another. A late `line-end` only
+                // ever finds more rows, which the minimum caps.
                 property <int> shown-rows: data.has-list && data.line-end == 0 ? min(root.lines-rows, round(shown-lines.preferred-height / Theme.popup-row-height)) : root.lines-rows;
 
                 height: data.has-list ? self.shown-rows * Theme.popup-row-height : root.lines-area-height;
