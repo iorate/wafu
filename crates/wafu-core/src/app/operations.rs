@@ -1425,8 +1425,6 @@ impl App {
         };
         self.popup = None;
         // Another program is not handed a set of files with some left out.
-        // Conflicts answered with Skip count as skipped too, but the user
-        // chose them.
         let launch = matches!(outcome, Outcome::Completed { .. })
             && operation
                 .temp

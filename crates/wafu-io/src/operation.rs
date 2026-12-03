@@ -30,6 +30,7 @@ const NAME_AT: usize = std::mem::offset_of!(
 // Special files (FIFOs, sockets, devices) are refused here rather than by the
 // core, which does not see the ones inside a directory.
 const NOT_REGULAR: &str = "not a regular file";
+const IS_DIRECTORY: &str = "the destination exists and is a directory";
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const REPLACEMENT_PREFIX: &str = ".wafu-";
 
@@ -137,7 +138,7 @@ impl Worker<'_> {
                     .dest
                     .as_deref()
                     .ok_or_else(|| failure(&entries.archive, "no destination"))?;
-                self.extract_entries(entries, dest, true)
+                self.extract_entries(entries, dest, false)
             }
         }
     }
@@ -392,7 +393,7 @@ impl Worker<'_> {
                 }
             };
             if existing.is_dir() {
-                return Err(refuse(src, "the destination exists and is a directory"));
+                return Err(refuse(src, IS_DIRECTORY));
             }
             match self.resolve_conflict(src, &dst)? {
                 Resolution::Overwrite => {
