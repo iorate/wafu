@@ -262,16 +262,22 @@ export component PopupOverlay {
     property <bool> wraps-message: !data.progress;
     property <length> message-height: data.message == "" ? 0px : !root.wraps-message ? Theme.popup-row-height : wrapped-message.preferred-height + root.row-margin;
     property <length> note-height: data.note == "" ? 0px : wrapped-note.preferred-height + root.row-margin;
-    property <length> separator-height: data.has-lines ? Theme.line-width + 8px : 0px;
+    // Parts the list of lines from the fields above it. Without fields only the
+    // title is above, and a list below has a separator of its own.
+    property <length> separator-height: data.has-lines && fields.length > 0 ? Theme.line-width + 8px : 0px;
     // Above a list of lines the note changes as the fields are typed in, so
     // the popup is sized for a note of one row, and what a longer note takes
     // comes out of that list: the popup keeps its height while typing.
     property <length> note-overflow: data.has-lines ? max(0px, root.note-height - Theme.popup-row-height) : 0px;
     property <length> fixed-height: (1 + fields.length) * Theme.popup-row-height + root.message-height + root.note-height - root.note-overflow + root.separator-height + fields.length * 6px + 16px;
-    property <int> max-rows: max(1, min(12, floor((root.height - 40px - fixed-height) / Theme.popup-row-height)));
+    property <int> fit-rows: floor((root.height - 40px - fixed-height) / Theme.popup-row-height);
+    property <int> max-rows: max(1, min(12, root.fit-rows));
     property <int> list-rows: fields.length > 0 ? max-rows : min(items.length, max-rows);
-    property <length> lines-height: max(Theme.popup-row-height, root.max-rows * Theme.popup-row-height - root.note-overflow);
-    property <int> lines-rows: floor(root.lines-height / Theme.popup-row-height);
+    // With a list below, the list of lines takes what that list leaves, so
+    // that the list below is always shown whole.
+    property <int> lines-max-rows: data.has-list ? max(1, min(12, root.fit-rows - root.list-rows)) : root.max-rows;
+    property <length> lines-area-height: max(Theme.popup-row-height, root.lines-max-rows * Theme.popup-row-height - root.note-overflow);
+    property <int> lines-rows: floor(root.lines-area-height / Theme.popup-row-height);
     // The field with the focus, counted from the top. It goes back to the
     // first field each time a popup opens or another takes its place.
     property <int> focused-field: 0;
@@ -458,7 +464,7 @@ export component PopupOverlay {
                 vertical-alignment: center;
             }
 
-            if data.has-lines: Rectangle {
+            if root.separator-height > 0: Rectangle {
                 height: root.separator-height;
 
                 Rectangle {
@@ -470,8 +476,14 @@ export component PopupOverlay {
 
             if data.has-lines: Rectangle {
                 property <int> rows: root.lines-rows;
+                // Above a list, lines that all fit (`line-end` is 0) take
+                // only the rows they need, read from the layout: the core
+                // learns the rows a frame late, and the popup would open at
+                // one height and jump to another. A late `line-end` only
+                // ever finds more rows, which the minimum caps.
+                property <int> shown-rows: data.has-list && data.line-end == 0 ? min(root.lines-rows, round(shown-lines.preferred-height / Theme.popup-row-height)) : root.lines-rows;
 
-                height: root.lines-height;
+                height: data.has-list ? self.shown-rows * Theme.popup-row-height : root.lines-area-height;
 
                 // `changed` does not run at creation.
                 init => {
@@ -484,10 +496,10 @@ export component PopupOverlay {
 
                 Rectangle {
                     y: 0;
-                    height: root.lines-rows * Theme.popup-row-height;
+                    height: parent.shown-rows * Theme.popup-row-height;
                     clip: true;
 
-                    VerticalLayout {
+                    shown-lines := VerticalLayout {
                         padding-left: 4px;
                         padding-right: 4px + Theme.scrollbar-gutter;
                         alignment: start;
@@ -517,7 +529,7 @@ export component PopupOverlay {
                 ScrollBar {
                     x: parent.width - self.width;
                     y: 0;
-                    height: root.lines-rows * Theme.popup-row-height;
+                    height: parent.shown-rows * Theme.popup-row-height;
                     top: root.data.line-top;
                     rows: root.data.line-count;
                     visible-rows: root.data.line-count - root.data.line-end;

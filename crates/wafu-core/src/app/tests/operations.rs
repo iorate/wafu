@@ -2,7 +2,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::app::{
-    Change, ClipboardText, Effect, FreeSpace, IoEvent, MenuAnchor, Msg, Os, Side, SpawnName,
+    Change, ClipboardText, Effect, FreeSpace, IoEvent, MenuAnchor, MouseInput, Msg, Os, Side,
+    SpawnName,
 };
 use crate::command::Command;
 use crate::entry::{Entry, EntryKind, SpecialKind};
@@ -605,7 +606,8 @@ fn delete_asks_once_and_names_a_single_target() {
 
     let popup = harness.view().popup.unwrap();
     assert_eq!(popup.title, "Delete");
-    assert_eq!(popup.message.as_deref(), Some("a"));
+    assert_eq!(popup.message, None);
+    assert_eq!(names_to_delete(&harness), ["a"]);
     assert_eq!(harness.popup_labels(), ["", "Delete", "Cancel"]);
     assert_eq!(harness.popup_items()[0].kind, ItemKind::Separator);
     assert_eq!(popup.cursor, Some(1));
@@ -631,6 +633,38 @@ fn delete_asks_once_and_names_a_single_target() {
         })]
     );
     assert_eq!(harness.view().popup.unwrap().title, "Deleting");
+}
+
+#[test]
+fn alt_keys_scroll_the_names_to_delete_while_the_arrows_move_the_cursor() {
+    let mut harness = confirming_delete(8);
+
+    harness.press("Alt+Down");
+    harness.press("Down");
+
+    assert_eq!(
+        names_to_delete(&harness),
+        ["f01", "f02", "f03", "f04", "f05"]
+    );
+    assert_eq!(harness.view().popup.unwrap().cursor, Some(2));
+}
+
+#[test]
+fn the_wheel_scrolls_the_names_to_delete() {
+    let mut harness = confirming_delete(8);
+
+    harness.popup_wheel(2);
+
+    assert_eq!(names_to_delete(&harness)[0], "f02");
+}
+
+#[test]
+fn the_scrollbar_scrolls_the_names_to_delete_up_to_the_end() {
+    let mut harness = confirming_delete(8);
+
+    harness.send(Msg::Mouse(MouseInput::PopupScrollTo { top: 100 }));
+
+    assert_eq!(names_to_delete(&harness)[0], "f03");
 }
 
 #[test]
@@ -2978,6 +3012,35 @@ fn open_alternative_with_a_line_that_uses_paths_refuses_a_name_ending_with_a_dot
 // Lets copy, move, delete, and trash act on the cursor row without marks.
 fn cursor_only(harness: &mut Harness) {
     harness.config("[filelist]\nrequire_marks = false\n");
+}
+
+// The confirmation of deleting `count` marked files, its names in a list five
+// rows high above the choices, every name measured at one row.
+fn confirming_delete(count: usize) -> Harness {
+    let names: Vec<String> = (0..count).map(|index| format!("f{index:02}")).collect();
+    let mut harness = Harness::start(LEFT, RIGHT);
+    harness.load(Side::Left, names.iter().map(|name| file(name)).collect());
+    harness.press("Down");
+    for _ in 0..count {
+        harness.press("Space");
+    }
+    harness.press("D");
+    harness.send(Msg::PopupRows { rows: 3 });
+    harness.send(Msg::PopupLineRows {
+        area: Some(5),
+        lines: (0..count).map(|index| (index, 1)).collect(),
+    });
+    harness.take_effects();
+    harness
+}
+
+fn names_to_delete(harness: &Harness) -> Vec<String> {
+    harness
+        .view()
+        .popup
+        .and_then(|popup| popup.lines)
+        .map(|lines| lines.shown.into_iter().map(|line| line.text).collect())
+        .unwrap_or_default()
 }
 
 fn three_files() -> Harness {

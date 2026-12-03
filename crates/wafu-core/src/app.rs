@@ -629,6 +629,9 @@ pub struct App {
     popup_top: usize,
     popup_rows: usize,
     popup_rows_reported: bool,
+    // The area of the popup's wrapped list, apart from `popup_rows`, which a
+    // popup with both lists reports for its other list.
+    popup_line_rows: usize,
     popup_generation: usize,
     preview: Option<preview::Preview>,
     // What the UI last reported; kept across previews so that a new one
@@ -673,6 +676,7 @@ impl App {
             popup_top: 0,
             popup_rows: POPUP_ROWS_DEFAULT,
             popup_rows_reported: false,
+            popup_line_rows: POPUP_ROWS_DEFAULT,
             popup_generation: 0,
             preview: None,
             preview_rows: 1,

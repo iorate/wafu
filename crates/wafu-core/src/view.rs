@@ -162,8 +162,8 @@ pub struct PopupView {
     pub items: Option<Vec<PopupItem>>,
     /// The selected item, if the popup has a list.
     pub cursor: Option<usize>,
-    /// A list in place of `items` that only shows its items, each wrapped to
-    /// as many rows as it takes.
+    /// A list that only shows its items, each wrapped to as many rows as it
+    /// takes. It sits above `items` when the popup has both.
     pub lines: Option<PopupLines>,
     /// The first visible row of the list.
     pub scroll_top: usize,
