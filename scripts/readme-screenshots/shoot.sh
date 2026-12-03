@@ -9,10 +9,9 @@
 #   SETTLE:    the pause before the picture is taken (default: 2)
 # The application that runs this script needs the permissions to control the
 # computer (Accessibility) and to record the screen. Keep your hands off the
-# keyboard while it runs. The pictures show the version of the working tree
-# and follow the appearance of the OS; those in the README are dark, and
-# twice the size of the window in pixels because they come from a Retina
-# display.
+# keyboard while it runs. The pictures show the version of the working tree.
+# Those in the README are twice the size of the window in pixels because they
+# come from a Retina display.
 set -euo pipefail
 
 die() { echo "shoot.sh: $*" >&2; exit 1; }
@@ -64,14 +63,30 @@ bin=${CARGO_TARGET_DIR:-$repo/target}/release/wafu
 [ -x "$bin" ] || die "no binary at $bin"
 
 pid=
+light_before=
 work=$(mktemp -d "${TMPDIR:-/tmp}/wafu-readme.XXXXXX")
 cleanup() {
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
     kill "$pid"
   fi
+  if [ -n "$light_before" ]; then
+    dark_mode false || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
+
+dark_mode() {
+  osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"
+}
+
+# The pictures are dark, and the title bar follows the appearance of the OS,
+# not a setting of wafu. Setting it back to light afterwards is enough for an
+# appearance of Auto too: the switch leaves that setting on.
+if [ "$(osascript -e 'tell application "System Events" to tell appearance preferences to get dark mode')" = false ]; then
+  light_before=1
+  dark_mode true
+fi
 
 # An empty configuration of its own keeps the settings of the user out of the
 # pictures.
