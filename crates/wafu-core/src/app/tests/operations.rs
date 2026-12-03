@@ -777,16 +777,45 @@ fn calculate_size_starts_at_once_and_logs_the_total_without_reading_again() {
         files: 1,
         directories: 0,
         bytes: 1234,
-        unreadable: 0,
     });
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Size of a in {}: 1,234 bytes (1.3KB), 0 directories, 1 file",
+            "Size of a in {}: 1,234 bytes (1.3KB) in 0 directories and 1 file",
             shown_place(LEFT)
         ))
     );
     assert_eq!(harness.take_effects(), vec![]);
+}
+
+#[test]
+fn calculate_size_logs_what_it_could_not_read_and_counts_it() {
+    let mut harness = three_files();
+    harness.press("Down");
+    harness.press("Shift+I");
+    let unreadable = path(LEFT, "a").join("x");
+
+    harness.operation(OperationEvent::Unreadable {
+        path: unreadable.clone(),
+        error: IoError::new("denied"),
+    });
+    harness.finish(Outcome::Measured {
+        files: 0,
+        directories: 1,
+        bytes: 0,
+    });
+
+    let log = harness.log();
+    assert_eq!(
+        log[log.len() - 2..],
+        [
+            format!("Skipped {}: denied", unreadable.display()),
+            format!(
+                "Size of a in {}: 0 bytes in 1 directory and 0 files (1 skipped)",
+                shown_place(LEFT)
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -815,12 +844,11 @@ fn calculate_size_on_disk_starts_at_once_and_logs_the_total_without_reading_agai
         files: 1,
         directories: 0,
         bytes: 4096,
-        unreadable: 0,
     });
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Size on disk of a in {}: 4,096 bytes (4.0KB), 0 directories, 1 file",
+            "Size on disk of a in {}: 4,096 bytes (4.0KB) in 0 directories and 1 file",
             shown_place(LEFT)
         ))
     );

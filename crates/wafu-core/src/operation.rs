@@ -153,7 +153,9 @@ pub enum OperationEvent {
         left: usize,
         temp: String,
     },
-    /// A find could not read the entry at `path` and goes on without it.
+    /// A find or a size calculation could not read the entry at `path`, or
+    /// an entry it could not name in the directory at `path`, and goes on
+    /// without it.
     Unreadable {
         path: PathBuf,
         error: IoError,
@@ -191,13 +193,13 @@ pub enum Outcome {
         truncated: bool,
     },
     /// The end of a `CalculateSize` or a `CalculateSizeOnDisk`. Links count
-    /// as nothing, and `unreadable` entries were left out of the counts with
-    /// what is under them.
+    /// as nothing, and an entry that could not be read (reported as
+    /// [`OperationEvent::Unreadable`]) was left out of the counts with what
+    /// is under it.
     Measured {
         files: usize,
         directories: usize,
         bytes: u64,
-        unreadable: usize,
     },
     Failed {
         on: FailedOn,
@@ -340,6 +342,7 @@ pub(crate) struct OperationLog {
     done: Vec<bool>,
     partly: Vec<bool>,
     written: Option<(PathBuf, bool)>,
+    unreadable: usize,
     // The old name of the item a failed rename left under a temporary name,
     // and that name.
     left: Option<(String, String)>,
@@ -364,6 +367,7 @@ impl OperationLog {
             output: None,
             pattern: None,
             written: None,
+            unreadable: 0,
             left: None,
             temp: None,
         }
@@ -408,9 +412,9 @@ impl OperationLog {
             OperationEvent::Output { path, replace } => {
                 self.written = Some((path.clone(), *replace));
             }
+            OperationEvent::Unreadable { .. } => self.unreadable += 1,
             OperationEvent::Progress { .. }
             | OperationEvent::Entry { .. }
-            | OperationEvent::Unreadable { .. }
             | OperationEvent::CycleBroken { .. }
             | OperationEvent::Conflict { .. }
             | OperationEvent::NeedPassword { .. }
@@ -480,10 +484,9 @@ impl OperationLog {
                     files,
                     directories,
                     bytes,
-                    unreadable,
                 },
                 _,
-            ) => lines.push(self.size_line(*files, *directories, *bytes, *unreadable)),
+            ) => lines.push(self.size_line(*files, *directories, *bytes)),
             (Outcome::Found { paths, truncated }, _) => {
                 if *truncated {
                     let count = paths.len();
@@ -744,19 +747,19 @@ impl OperationLog {
         lines.push(format!("Compressed {subject}{whereabouts}"));
     }
 
-    fn size_line(&self, files: usize, directories: usize, bytes: u64, unreadable: usize) -> String {
+    fn size_line(&self, files: usize, directories: usize, bytes: u64) -> String {
         let size = if self.kind == OperationKind::CalculateSizeOnDisk {
             "Size on disk"
         } else {
             "Size"
         };
-        let unreadable = if unreadable > 0 {
-            format!(" ({unreadable} unreadable)")
+        let skipped = if self.unreadable > 0 {
+            format!(" ({} skipped)", self.unreadable)
         } else {
             String::new()
         };
         format!(
-            "{size} of {} in {}: {}, {directories} {}, {files} {}{unreadable}",
+            "{size} of {} in {}: {} in {directories} {} and {files} {}{skipped}",
             Subject::all(self.names.as_slice()),
             self.from,
             byte_size(bytes),
@@ -1272,22 +1275,28 @@ mod tests {
     #[test]
     fn a_size_says_where_the_items_are_and_what_they_hold() {
         let measured = |kind, files, directories, bytes, unreadable| {
-            log(kind, &["a", "b"]).lines(&Outcome::Measured {
+            let mut log = log(kind, &["a", "b"]);
+            for _ in 0..unreadable {
+                log.record(&OperationEvent::Unreadable {
+                    path: PathBuf::from("/s/a/x"),
+                    error: IoError::new("denied"),
+                });
+            }
+            log.lines(&Outcome::Measured {
                 files,
                 directories,
                 bytes,
-                unreadable,
             })
         };
 
         assert_eq!(
             measured(OperationKind::CalculateSize, 0, 2, 1024, 0),
-            ["Size of 2 items (a, b) in /s: 1,024 bytes (1.0KB), 2 directories, 0 files"]
+            ["Size of 2 items (a, b) in /s: 1,024 bytes (1.0KB) in 2 directories and 0 files"]
         );
         assert_eq!(
             measured(OperationKind::CalculateSizeOnDisk, 1, 1, 1023, 3),
             [
-                "Size on disk of 2 items (a, b) in /s: 1,023 bytes, 1 directory, 1 file (3 unreadable)"
+                "Size on disk of 2 items (a, b) in /s: 1,023 bytes in 1 directory and 1 file (3 skipped)"
             ]
         );
     }
