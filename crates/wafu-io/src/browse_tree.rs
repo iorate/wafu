@@ -45,7 +45,7 @@ pub(crate) fn pick_directory_in_tree(
         lParam: LPARAM(selected.as_ref().map_or(0, |path| path.as_ptr() as isize)),
         ..Default::default()
     };
-    // SAFETY: `info` is fully initialized, and the buffers, the root and the
+    // SAFETY: `info` is fully initialized, and the buffer, the root and the
     // strings it points to outlive the call, which runs the dialog on this
     // thread.
     let picked = unsafe { SHBrowseForFolderW(&raw const info) };
