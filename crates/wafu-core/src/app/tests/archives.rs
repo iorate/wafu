@@ -805,7 +805,7 @@ fn copy_inside_an_archive_extracts_the_marked_entries_to_the_other_side() {
 }
 
 #[test]
-fn a_skipped_entry_is_logged_at_the_end_and_keeps_its_mark() {
+fn a_skipped_entry_is_logged_as_it_comes_and_keeps_its_mark() {
     let mut harness = copying_inside();
 
     harness.operation(OperationEvent::Entry {
@@ -814,15 +814,15 @@ fn a_skipped_entry_is_logged_at_the_end_and_keeps_its_mark() {
         dest: PathBuf::from(RIGHT),
         fate: EntryFate::Unwritable(IoError::new("the entry name is unsafe")),
     });
-    assert_eq!(harness.log(), Vec::<String>::new());
-    harness.finish(Outcome::Completed { skipped: 1 });
-
     assert_eq!(
         harness.log(),
         [format!(
             "Skipped b.txt from a.zip:/ to {RIGHT}: the entry name is unsafe"
         )]
     );
+    harness.finish(Outcome::Completed { skipped: 1 });
+
+    assert_eq!(harness.log().len(), 1);
     assert_eq!(harness.marks(Side::Left), ["b.txt"]);
 }
 
