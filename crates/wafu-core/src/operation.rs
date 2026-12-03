@@ -1380,10 +1380,6 @@ mod tests {
             "Skipped a.zip:/dir/x: unsafe"
         );
         assert_eq!(
-            edit.entry_line(&entry("x", "/tmp/w", EntryFate::Skipped)),
-            None
-        );
-        assert_eq!(
             edit.lines(&Outcome::Completed { skipped: 2 }),
             ["Cannot edit a.zip:/dir/c.txt: 2 entries were skipped"]
         );

@@ -14,9 +14,9 @@ use wafu_core::{
 };
 
 use super::{
-    CHUNK_SIZE, Destination, NOT_REGULAR, Step, Stop, Worker, children, fail, fail_dest, failure,
-    is_within, open_for_times, refuse, refuse_io, remove_file, replace, temp_beside,
-    write_replacing,
+    CHUNK_SIZE, Destination, IS_DIRECTORY, NOT_REGULAR, Step, Stop, Worker, children, fail,
+    fail_dest, failure, is_within, open_for_times, refuse, refuse_io, remove_file, replace,
+    temp_beside, write_replacing,
 };
 use crate::archive::{
     ArchiveEntry, ArchiveEntryKind, ArchiveError, ArchiveReader, ArchiveWriter, LevelError,
@@ -27,6 +27,7 @@ use crate::archive::{
 const TEMP_PREFIX: &str = "wafu-";
 const LONG_TARGET: &str = "the link target is too long";
 const LINK_IN_ARCHIVE: &str = "a link inside an archive leads nowhere until extracted";
+const SAME_NAME: &str = "another entry has the same name on this file system";
 #[cfg(target_os = "macos")]
 const QUARANTINE: &str = "com.apple.quarantine";
 
@@ -132,10 +133,10 @@ impl Worker<'_> {
         &mut self,
         entries: &ArchiveEntries,
         dest: &Path,
-        make_links: bool,
+        temp: bool,
     ) -> Result<(), Stop> {
         let mut extraction = self.open_entries(entries, dest)?;
-        extraction.make_links = make_links;
+        extraction.temp = temp;
         let prefix = &entries.path.inner;
         let mut items: HashMap<&str, usize> = HashMap::new();
         for (item, name) in entries.names.iter().enumerate() {
@@ -206,9 +207,7 @@ impl Worker<'_> {
     pub(super) fn extract_to_temp(&mut self, entries: &ArchiveEntries) -> Result<(), Stop> {
         let dir = make_temp_dir().map_err(fail_dest(&entries.archive))?;
         (self.report)(OperationEvent::TempDir(dir.clone()));
-        // A link made here could lead the program started on these files
-        // outside of them.
-        self.extract_entries(entries, &dir, false)
+        self.extract_entries(entries, &dir, true)
     }
 
     pub(super) fn compress(&mut self, paths: &[PathBuf], spec: &OperationSpec) -> Result<(), Stop> {
@@ -425,7 +424,9 @@ impl Worker<'_> {
                 extraction.written.insert(index, dst.path);
             }
             ArchiveEntryKind::Symlink => {
-                if !extraction.make_links {
+                // A link in a temporary directory could lead the program
+                // started on these files outside of them.
+                if extraction.temp {
                     return Err(refuse(&shown, LINK_IN_ARCHIVE));
                 }
                 if entry.size > NAME_LIMIT {
@@ -467,6 +468,9 @@ impl Worker<'_> {
         shown: &Path,
         dst: &Path,
     ) -> Result<Option<Destination>, Stop> {
+        if extraction.temp {
+            return clear_temp_entry(shown, dst).map(Some);
+        }
         let cleared = self.clear_destination(shown, dst, None, &[])?;
         if cleared.is_none() {
             let path = extraction.relative(index, skip);
@@ -749,7 +753,7 @@ struct Extraction {
     // What the paths of entries reported start with: the archive's name,
     // when the archive is unpacked whole.
     prefix: String,
-    make_links: bool,
+    temp: bool,
     links: Vec<PendingLink>,
     dirs: Vec<(PathBuf, ArchiveEntry)>,
     created: HashSet<PathBuf>,
@@ -787,7 +791,7 @@ impl Extraction {
             mark,
             dest: dest.to_path_buf(),
             prefix: String::new(),
-            make_links: true,
+            temp: false,
             links: Vec::new(),
             dirs: Vec::new(),
             created: HashSet::new(),
@@ -931,6 +935,24 @@ fn ensure_parent(
     match dst.parent() {
         Some(parent) => ensure_dir(shown, root, parent, mark, created),
         None => Ok(()),
+    }
+}
+
+// The user neither chose the temporary directory nor sees it, so a conflict
+// there is not asked about. The directory was made empty and an archive is
+// read as one entry per path, so what is in the way is another entry that
+// this file system cannot hold beside this one (`A` and `a` where case is
+// ignored).
+fn clear_temp_entry(shown: &Path, dst: &Path) -> Result<Destination, Stop> {
+    match fs::symlink_metadata(dst) {
+        Ok(existing) if existing.is_dir() => Err(refuse(shown, IS_DIRECTORY)),
+        Ok(_) => Err(refuse(shown, SAME_NAME)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Destination {
+            path: dst.to_path_buf(),
+            replace: false,
+            renamed: false,
+        }),
+        Err(error) => Err(fail_dest(shown)(error)),
     }
 }
 
@@ -3156,6 +3178,44 @@ mod tests {
         assert_eq!(file.unwrap(), b"f");
     }
 
+    #[test]
+    fn extract_to_temp_skips_a_name_the_file_system_takes_as_another_without_asking() {
+        let dir = TempDir::new().unwrap();
+        let archive = dir.path().join("a.tar");
+        write_tar(
+            &archive,
+            &[
+                ("d/A.txt", EntryType::Regular, "", b"upper"),
+                ("d/a.txt", EntryType::Regular, "", b"lower"),
+            ],
+        );
+        let spec = OperationSpec {
+            kind: OperationKind::ExtractToTemp,
+            sources: Sources::Entries(entries(&archive, &[], &["d"], None)),
+            dest: None,
+            output: None,
+        };
+
+        let (outcome, _, events) = run(&spec, []);
+
+        let Some(OperationEvent::TempDir(temp)) = events.first() else {
+            panic!("expected TempDir first, got {events:?}");
+        };
+        let case_ignored = temp.join("d").join("A.TXT").exists();
+        let upper = fs::read(temp.join("d").join("A.txt"));
+        let lower = fs::read(temp.join("d").join("a.txt"));
+        fs::remove_dir_all(temp).unwrap();
+        assert_eq!(conflicts(&events), 0);
+        assert_eq!(upper.unwrap(), b"upper");
+        if case_ignored {
+            assert_eq!(outcome, Outcome::Completed { skipped: 1 });
+            assert_eq!(skipped_errors(&events), [SAME_NAME]);
+        } else {
+            assert_eq!(outcome, Outcome::Completed { skipped: 0 });
+            assert_eq!(lower.unwrap(), b"lower");
+        }
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn quarantine_is_carried_to_extracted_files() {
@@ -3292,6 +3352,13 @@ mod tests {
             .pop_front()
             .expect("the script should have an answer");
         sender.send(reply).unwrap();
+    }
+
+    fn conflicts(events: &[OperationEvent]) -> usize {
+        events
+            .iter()
+            .filter(|event| matches!(event, OperationEvent::Conflict { .. }))
+            .count()
     }
 
     fn done_indices(events: &[OperationEvent]) -> Vec<usize> {
