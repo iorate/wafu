@@ -142,6 +142,7 @@ impl App {
                 descending: Some(sort.descending),
                 dirs_first: Some(sort.dirs_first),
                 ignore_case: Some(sort.ignore_case),
+                natural: Some(sort.natural),
                 show_hidden: Some(pane.show_hidden()),
                 history: if with_history {
                     pane.history().items().to_vec()
@@ -379,6 +380,7 @@ impl App {
             descending: state.descending.unwrap_or(default.descending),
             dirs_first: state.dirs_first.unwrap_or(default.dirs_first),
             ignore_case: state.ignore_case.unwrap_or(default.ignore_case),
+            natural: state.natural.unwrap_or(default.natural),
         });
         pane.set_show_hidden(state.show_hidden.unwrap_or(false));
         if !with_history {
