@@ -1,5 +1,51 @@
 # wafu
 
+## 0.8.0
+
+### Minor Changes
+
+- Natural order is now an option of `sort` (`Natural order`, `X`) that applies to every sort key, instead of the sort key `Name (natural)`. The sort key `None` is removed, and `Name` in the sort popup takes its key `N` in place of `F`; a pane saved with either removed sort key starts sorted by name.
+
+- Show `(unwatched)` after the path of a pane whose location cannot be watched for changes. The failure is no longer logged.
+
+- The log lists several items by name alone (`Deleted a, b from /home/user`) instead of `Deleted 2 items (a, b) from /home/user`, and no longer says `N of M items` when an operation stops early. An item some of whose entries were copied and some skipped is listed with the rest instead of on a `Partly …` line, and the line ends with `(N skipped)`, the number of `Skipped` lines above it. The `Partly …` line now lists only what an operation that failed or was cancelled left partway. A command refused over names that end with a dot or a space now says `a. in C:\Users\me has a name that ends with …`.
+
+- `clear_history` now logs a line when it clears the history, so that its effect can be seen.
+
+- Show the numbers of directories and files in the line under each pane (`3 dirs 12 files | 2 files marked (1,024 bytes)`), with the sort order, hidden items, and the filter after them. Add `info_uses_two_lines` to `[filelist]`, which puts the sort order, hidden items, and the filter on a second line.
+
+- `calculate_size` and `calculate_size_on_disk` now log each entry they could not read as `Skipped <path>: <reason>`. The line with the total counts them as `(N skipped)` instead of `(N unreadable)`, and reads `<bytes> in N directories and M files` instead of `<bytes>, N directories, M files`.
+
+- Change the default key of `clear_history` from `Ctrl+Shift+H` to `Alt+H`.
+
+- Control characters, line and paragraph separators, and the characters that override the direction of text are now shown as `?` in names, paths, and other one-line text, and in the text preview apart from tabs and line breaks; line breaks in a name were shown as `↵` before. A rename is now written `old -> new` instead of `old → new` in the log and the batch rename popup.
+
+- An operation now logs every entry it skipped, replaced, or renamed, one per line, instead of the first 10 of each. `find` and commands that extract from an archive to a temporary directory likewise log every entry they skipped.
+
+- An operation now logs each entry it skipped, replaced, or renamed as it happens, instead of all of them, grouped by kind, when it ends. A `find` that is cancelled or fails now keeps the directories it could not read in the log.
+
+- The `browse` command moves from `T` to `B`. On Windows, add `browse_tree` (`T`), `browse_network` (`Shift+T`), and `browse_linux` (`Ctrl+Shift+T`), which open the OS's directory tree at the desktop, the network, and the WSL distributions, and move the active pane to the directory picked in it.
+
+- The line under each pane no longer shows the defaults: the sort is shown only when it is not by name ascending (`sort: size`, `sort: name descending` instead of `sort: name desc`), and hidden items only while they are shown (`hidden: shown` instead of `hidden: on` or `hidden: off`).
+
+- The delete confirmation now lists every item to delete, each on its own line and wrapped instead of cut off, rather than the first 10 on one line. Scroll the list with `Alt+Up`, `Alt+Down`, `Alt+PageUp`, `Alt+PageDown`, `Alt+Home`, `Alt+End`, or the mouse wheel.
+
+- Add the `show_free_space` command (`Alt+I`), which logs the free space and the total size of the volume containing the active pane's directory.
+
+### Patch Changes
+
+- On Windows, a failed call to the system is now logged with the error number of the system, as in `Access is denied. (os error 5)`, instead of an HRESULT. This changes the lines that `show_free_space`, `new_window_as_admin`, `calculate_size`, and `calculate_size_on_disk` log on a failure.
+
+- Opening, editing, or running something inside an archive no longer asks about a conflict in the temporary directory. An entry whose name the file system cannot tell from another's is skipped, and nothing is started.
+
+- Fix the file list not following changes in a directory whose path is longer than 260 characters on Windows.
+
+- The log lists the first 5 items instead of 10.
+
+- Fix the shell menu, dragging files out, and moving to the trash failing on Windows in a directory entered by a path that starts with `\\?\`.
+
+- Showing or hiding hidden files and changing the filter no longer clear the marks on the items that stay shown.
+
 ## 0.7.0
 
 ### Minor Changes
