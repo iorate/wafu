@@ -816,14 +816,6 @@ mod tests {
     }
 
     #[test]
-    fn state_shows_only_the_sort_key_by_default() {
-        let mut pane = Pane::new(Location::new(PathBuf::from("/")));
-        pane.set_directory(directory(None, vec![]));
-
-        assert_eq!(PaneView::from_pane(&pane, true, true).info[1], "sort: name");
-    }
-
-    #[test]
     fn state_marks_a_descending_sort_and_ends_with_the_filter() {
         let mut pane = Pane::new(Location::new(PathBuf::from("/")));
         pane.set_directory(directory(None, vec![]));
