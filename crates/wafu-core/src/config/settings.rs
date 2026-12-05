@@ -109,7 +109,7 @@ pub(super) const FILELIST: &[Setting<FileListConfig>] = &[
         "info_uses_two_lines",
         Bool,
         info_uses_two_lines,
-        "The information under each pane's file list takes two lines: the numbers of directories and files shown and marked, then the sort order, hidden files, and the filter. When `false`, one line holds both."
+        "The information under each pane's file list takes two lines, the counts on the first. When `false`, it takes one."
     ),
     setting!(
         "max_history",

@@ -47,7 +47,7 @@ A relative path is taken from the directory of the file that names it.
 | `time_shows_seconds` | true or false | `true` | The file list's time column writes the seconds (`03:04:05`). When `false`, only the hours and minutes (`03:04`). |
 | `extension_chars` | an integer from 1 to 255 | `4` | How many characters of an extension the extension column holds after the dot. A longer extension ends in an ellipsis. |
 | `min_name_chars` | an integer from 1 to 255 | `8` | How many characters of a name a narrow pane still shows before cutting off the other columns. |
-| `info_uses_two_lines` | true or false | `false` | The information under each pane's file list takes two lines: the numbers of directories and files shown and marked, then the sort order, hidden files, and the filter. When `false`, one line holds both. |
+| `info_uses_two_lines` | true or false | `false` | The information under each pane's file list takes two lines, the counts on the first. When `false`, it takes one. |
 | `max_history` | an integer of 1 or more | `100` | How many places each pane's history keeps, for `history`, `go_back`, and `go_forward`. |
 | `save_history` | true or false | `false` | Save each pane's history on quit for the next start. |
 | `max_find_matches` | an integer of 1 or more | `10000` | How many matches `find` collects before it stops. |
