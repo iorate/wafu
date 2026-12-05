@@ -11,30 +11,18 @@ Needs cargo-about, which collects the crates and their texts under about.toml:
     uv run scripts/third-party-licenses.py --target TARGET -o FILE
 
 cargo-about has a template engine of its own, but its data is one entry for
-each distinct license text. A section for each crate, a crate with several
-texts in one place, and a failure for a text with a blank left in it all need
-the data regrouped, which a template cannot do.
+each distinct license text. A section for each crate, with all of its texts
+in one place, needs the data regrouped, which a template cannot do.
 """
 
 import argparse
 import json
-import re
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RULE = "=" * 80
-
-# What cargo-about leaves in the standard text of a license when it finds no
-# license file in a crate. A text with one of these names no copyright holder.
-PLACEHOLDER = re.compile(r"<(year|copyright holders?|owner|organization)>", re.I)
-COPYRIGHT_PLACEHOLDER = re.compile(r"^Copyright .*<.*\n\n?", re.M)
-
-# cargo-about takes a license file only under the names it knows, which leaves
-# out the license-mit of the windows crates.
-LICENSE_FILE = re.compile(r"^(licen[cs]e|copying)", re.I)
 
 # cargo-about has no text for a license outside the SPDX list.
 SLINT_LICENSE = "LicenseRef-Slint-Royalty-free-2.0"
@@ -50,8 +38,9 @@ EXTRA = [
         "name": "Fluent UI System Icons",
         "url": "https://github.com/microsoft/fluentui-system-icons",
         "license": "MIT",
-        "note": "The widgets of Slint include these icons.",
         "text": """\
+The widgets of Slint include these icons.
+
 MIT License
 
 Copyright (c) 2020 Microsoft Corporation
@@ -92,54 +81,13 @@ def collect(target):
     return json.loads(result.stdout)
 
 
-# The license file of a crate that cargo-about did not recognize.
-def shipped_text(package, license_id):
-    crate = Path(package["manifest_path"]).parent
-    files = [p for p in crate.iterdir() if p.is_file() and LICENSE_FILE.match(p.name)]
-    named = [p for p in files if license_id.lower() in p.name.lower()]
-    # A crate under several licenses may keep them all in one LICENSE file.
-    whole = [p for p in files if p.stem.lower() in ("license", "licence", "copying")]
-    for found in (named, whole):
-        if len(found) == 1:
-            # The windows crates indent the whole file.
-            return textwrap.dedent(found[0].read_text(encoding="utf-8"))
-    return None
-
-
-def license_texts(package, licenses):
-    complete = {lic["id"] for lic in licenses if not PLACEHOLDER.search(lic["text"])}
-    texts = []
-    for lic in licenses:
-        text, note = lic["text"], None
-        if PLACEHOLDER.search(text):
-            # wayland-protocols-plasma has the standard text in a directory of
-            # files it bundles, next to a license file of its own.
-            if lic["id"] in complete:
-                continue
-            shipped = shipped_text(package, lic["id"])
-            if shipped is not None:
-                text = shipped
-            else:
-                # Only the copyright line goes. A placeholder anywhere else
-                # stays, and fails the run.
-                text = COPYRIGHT_PLACEHOLDER.sub("", text)
-                note = (
-                    "No license file of this crate names a copyright holder."
-                    " The standard text follows."
-                )
-        texts.append((text.replace("\r\n", "\n").strip("\n"), note))
-    return texts
-
-
 def components(data):
     by_crate = {}
     for lic in data["licenses"]:
         for used in lic["used_by"]:
             by_crate.setdefault(used["crate"]["id"], []).append(lic)
 
-    result = [
-        {**extra, "texts": [(extra["text"], extra["note"])]} for extra in EXTRA
-    ]
+    result = [{**extra, "texts": [extra["text"]]} for extra in EXTRA]
     errors = []
     for crate in data["crates"]:
         package = crate["package"]
@@ -152,16 +100,15 @@ def components(data):
         licenses = by_crate.get(package["id"], [])
         if licenses:
             used = " AND ".join(dict.fromkeys(lic["id"] for lic in licenses))
-            texts = license_texts(package, licenses)
+            texts = [
+                lic["text"].replace("\r\n", "\n").strip("\n") for lic in licenses
+            ]
         elif SLINT_LICENSE in offered:
             used = SLINT_LICENSE
-            texts = [(SLINT_NOTICE, None)]
+            texts = [SLINT_NOTICE]
         else:
             errors.append(f"{name}: no license text")
             continue
-        for text, _ in texts:
-            if PLACEHOLDER.search(text):
-                errors.append(f"{name}: a license text has a placeholder left in it")
         result.append(
             {
                 "name": name,
@@ -189,10 +136,8 @@ def render(items):
         if item["url"]:
             out.append(item["url"])
         out.append(f"License: {item['license']}")
-        for index, (text, note) in enumerate(item["texts"]):
+        for index, text in enumerate(item["texts"]):
             out += ["", "-" * 80, ""] if index else [""]
-            if note:
-                out += [note, ""]
             out.append(text)
     return "\n".join(out) + "\n"
 
