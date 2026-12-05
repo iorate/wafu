@@ -976,7 +976,7 @@ fn toggle_hidden_shows_hidden_entries_and_clears_marks() {
     assert_eq!(harness.names(Side::Left), ["..", ".b", "a"]);
     assert_eq!(harness.marks(Side::Left), Vec::<String>::new());
     assert_eq!(harness.cursor_name(Side::Left), "a");
-    assert!(harness.view().left.info[0].ends_with("| hidden"));
+    assert!(harness.view().left.info[0].ends_with("| hidden: shown"));
 }
 
 #[test]
