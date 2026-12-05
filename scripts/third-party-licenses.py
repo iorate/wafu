@@ -12,8 +12,8 @@ Needs cargo-about, which collects the crates and their texts under about.toml:
 
 cargo-about has a template engine of its own, but its data is one entry for
 each distinct license text. A section for each crate, a crate with several
-texts in one place, and a failure for a text that is not usable all need the
-data regrouped, which a template cannot do.
+texts in one place, and a failure for a text with a blank left in it all need
+the data regrouped, which a template cannot do.
 """
 
 import argparse
@@ -30,9 +30,10 @@ RULE = "=" * 80
 # What cargo-about leaves in the standard text of a license when it finds no
 # license file in a crate. A text with one of these names no copyright holder.
 PLACEHOLDER = re.compile(r"<(year|copyright holders?|owner|organization)>", re.I)
+COPYRIGHT_PLACEHOLDER = re.compile(r"^Copyright .*<.*\n\n?", re.M)
 
 # cargo-about takes a license file only under the names it knows, which leaves
-# out the license-mit of the windows crates and the LICENSES/MIT.txt of vtable.
+# out the license-mit of the windows crates.
 LICENSE_FILE = re.compile(r"^(licen[cs]e|copying)", re.I)
 
 # cargo-about has no text for a license outside the SPDX list.
@@ -91,52 +92,46 @@ def collect(target):
     return json.loads(result.stdout)
 
 
-def clean(text):
-    lines = [line.rstrip() for line in text.replace("\r\n", "\n").split("\n")]
-    return textwrap.dedent("\n".join(lines)).strip("\n")
-
-
+# The license file of a crate that cargo-about did not recognize.
 def shipped_text(package, license_id):
-    """The license file of a crate that cargo-about did not recognize."""
     crate = Path(package["manifest_path"]).parent
     files = [p for p in crate.iterdir() if p.is_file() and LICENSE_FILE.match(p.name)]
-    files += [p for p in crate.glob("LICENSES/*") if p.is_file()]
     named = [p for p in files if license_id.lower() in p.name.lower()]
     # A crate under several licenses may keep them all in one LICENSE file.
     whole = [p for p in files if p.stem.lower() in ("license", "licence", "copying")]
     for found in (named, whole):
         if len(found) == 1:
-            return found[0].read_text(encoding="utf-8")
+            # The windows crates indent the whole file.
+            return textwrap.dedent(found[0].read_text(encoding="utf-8"))
     return None
 
 
 def license_texts(package, licenses):
-    """The texts of a crate, each with the note that goes above it, if any."""
+    complete = {lic["id"] for lic in licenses if not PLACEHOLDER.search(lic["text"])}
     texts = []
     for lic in licenses:
         text, note = lic["text"], None
         if PLACEHOLDER.search(text):
+            # wayland-protocols-plasma has the standard text in a directory of
+            # files it bundles, next to a license file of its own.
+            if lic["id"] in complete:
+                continue
             shipped = shipped_text(package, lic["id"])
-            # vtable ships the standard text, placeholders and all.
-            if shipped is not None and not PLACEHOLDER.search(shipped):
+            if shipped is not None:
                 text = shipped
             else:
-                # Nothing in the crate names a copyright holder, so the text
-                # goes without that line, and the authors stand in for it.
-                text = "\n".join(
-                    line for line in text.split("\n") if not PLACEHOLDER.search(line)
+                # Only the copyright line goes. A placeholder anywhere else
+                # stays, and fails the run.
+                text = COPYRIGHT_PLACEHOLDER.sub("", text)
+                note = (
+                    "No license file of this crate names a copyright holder."
+                    " The standard text follows."
                 )
-                text = re.sub(r"\n{3,}", "\n\n", text)
-                note = "This crate comes without a license file. The standard text follows."
-                authors = ", ".join(package["authors"])
-                if authors:
-                    note += f"\nAuthors: {authors}"
-        texts.append((clean(text), note))
+        texts.append((text.replace("\r\n", "\n").strip("\n"), note))
     return texts
 
 
 def components(data):
-    """Everything to list: the third-party crates, and what EXTRA adds."""
     by_crate = {}
     for lic in data["licenses"]:
         for used in lic["used_by"]:
@@ -166,7 +161,7 @@ def components(data):
             continue
         for text, _ in texts:
             if PLACEHOLDER.search(text):
-                errors.append(f"{name}: a license text names no copyright holder")
+                errors.append(f"{name}: a license text has a placeholder left in it")
         result.append(
             {
                 "name": name,

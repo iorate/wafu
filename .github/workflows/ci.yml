@@ -61,10 +61,10 @@ jobs:
       - name: cargo test
         run: cargo test
 
-      # Generating the third-party licenses takes longer than clippy and the
-      # tests together, and only these files decide what comes out. HEAD is the
-      # merge commit of a pull request, so its parent is the base branch. A
-      # git diff that fails counts as a change.
+      # Generating the third-party licenses takes about as long as clippy and
+      # the tests together, and only these files decide what comes out. On a
+      # pull request HEAD is the merge commit, so its parent is the base
+      # branch. A git diff that fails counts as a change.
       - name: Check whether the dependencies changed
         id: dependencies
         run: |

@@ -2,7 +2,7 @@
 # the release archive does. Showing them inside wafu would need the list to be
 # generated in every build, not only in releases.
 
-# The order is the preference: a crate under "MIT OR Apache-2.0" is listed under
+# The order is the preference: a crate under "MIT OR Apache-2.0" is used under
 # the one that comes first here. GPL-3.0-only must stay out, because Slint is
 # "GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR ..." and wafu uses it
 # under the royalty-free license.
