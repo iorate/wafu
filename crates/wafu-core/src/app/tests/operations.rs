@@ -492,7 +492,7 @@ fn rename_in_a_conflict_to_a_path_goes_back_with_an_error() {
     assert_eq!(harness.take_effects(), vec![]);
     assert_eq!(
         harness.log().last().unwrap(),
-        &format!("Cannot rename a \u{2192} ../b in {RIGHT}: contains a separator")
+        &format!("Cannot rename a -> ../b in {RIGHT}: contains a separator")
     );
 }
 
@@ -1079,7 +1079,7 @@ fn rename_opens_with_the_name_and_selects_everything_but_the_extension() {
 }
 
 #[test]
-fn rename_opens_with_line_breaks_in_the_name_left_as_they_are() {
+fn rename_opens_with_unprintable_characters_in_the_name_left_as_they_are() {
     let mut harness = Harness::start(LEFT, RIGHT);
     harness.load(Side::Left, vec![file("Icon\r")]);
     harness.press("Down");
@@ -1118,7 +1118,7 @@ fn rename_to_a_path_is_an_error() {
     assert_eq!(
         harness.log().last().unwrap(),
         &format!(
-            "Cannot rename a \u{2192} b/c in {}: contains a separator",
+            "Cannot rename a -> b/c in {}: contains a separator",
             shown_place(LEFT)
         )
     );
@@ -1279,7 +1279,7 @@ fn a_rename_puts_the_cursor_on_the_new_name() {
     assert_eq!(harness.cursor_name(Side::Left), "z");
     assert_eq!(
         harness.log().last().cloned(),
-        Some(format!("Renamed a \u{2192} z in {LEFT}"))
+        Some(format!("Renamed a -> z in {LEFT}"))
     );
 }
 
@@ -1298,7 +1298,7 @@ fn a_failed_rename_only_logs() {
 
     assert_eq!(
         harness.log().last().cloned(),
-        Some(format!("Cannot rename z \u{2192} a in {LEFT}: busy"))
+        Some(format!("Cannot rename z -> a in {LEFT}: busy"))
     );
     assert_eq!(harness.take_effects(), vec![]);
 }

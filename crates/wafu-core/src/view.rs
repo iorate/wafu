@@ -11,7 +11,7 @@ use crate::entry::{Entry, EntryKind, SpecialKind, TargetKind};
 use crate::operation::plural;
 use crate::pane::Pane;
 use crate::preview::ImageData;
-use crate::text::show_line_breaks;
+use crate::text::hide_unprintable;
 
 /// A read-only snapshot of the state for rendering.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -390,7 +390,7 @@ impl PaneView {
         let rows = pane.rows();
         let (counts, state) = (counts_line(pane), state_line(pane));
         Self {
-            path: show_line_breaks(pane.location().to_string()),
+            path: hide_unprintable(pane.location().to_string()),
             cursor: (active && pane.cursor() < rows.len()).then_some(pane.cursor()),
             rows,
             marks: pane.mark_flags(),
@@ -448,12 +448,12 @@ impl RowView {
         let extension = if extension.is_empty() {
             extension
         } else {
-            format!(".{}", show_line_breaks(extension))
+            format!(".{}", hide_unprintable(extension))
         };
         let (size, modified) = size_and_modified(entry, size_format, size_digits, time_format);
         Self {
             kind: RowKind::from_entry_kind(entry.kind),
-            name: show_line_breaks(name),
+            name: hide_unprintable(name),
             extension,
             marker: entry.kind.marker(),
             size,
@@ -591,7 +591,7 @@ fn state_line(pane: &Pane) -> String {
     let mut line = format!("sort: {}{descending} | hidden: {hidden}", sort.key.name());
     if let Some(filter) = pane.filter() {
         line.push_str(" | filter: ");
-        line.push_str(&show_line_breaks(filter.to_string()));
+        line.push_str(&hide_unprintable(filter.to_string()));
     }
     line
 }
@@ -632,7 +632,7 @@ fn entry_status(entry: &Entry, mut name: String) -> String {
             segments.push(modified.local.to_string());
         }
     }
-    show_line_breaks(segments.join(" | "))
+    hide_unprintable(segments.join(" | "))
 }
 
 #[cfg(test)]

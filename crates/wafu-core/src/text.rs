@@ -4,7 +4,6 @@ use icu_normalizer::ComposingNormalizer;
 
 use crate::app::Os;
 
-pub(crate) const LINE_BREAK_SYMBOL: &str = "\u{21B5}";
 const RESERVED_NAMES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
 const NUMBERED_RESERVED_NAMES: [&str; 2] = ["COM", "LPT"];
 
@@ -73,24 +72,23 @@ pub(crate) fn same_name(a: &str, b: &str) -> bool {
     nfc(a) == nfc(b)
 }
 
-// The text layout forces a line break after these characters, so a single-row
-// text holding one is laid out as two lines: the first is pushed up and cut
-// short, and the rest is not shown at all. A file name may contain them (the
-// macOS `Icon\r`), so they are shown as a symbol instead.
-pub(crate) fn show_line_breaks(text: String) -> String {
-    if !text.contains(is_line_break) {
+// A file name may contain control characters (the macOS `Icon\r`), which are
+// shown as `?`, as `ls -q` shows them: a single-row text holding a line break
+// is laid out as two lines. The explicit bidirectional controls are added
+// because they reorder what follows them, past the end of the name they are in.
+pub(crate) fn hide_unprintable(text: String) -> String {
+    if !text.contains(is_unprintable) {
         return text;
     }
-    // CR+LF ends one line, not two.
-    text.replace("\r\n", "\r")
-        .replace(is_line_break, LINE_BREAK_SYMBOL)
+    text.replace(is_unprintable, "?")
 }
 
-pub(crate) fn is_line_break(c: char) -> bool {
-    matches!(
-        c,
-        '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
-    )
+pub(crate) fn is_unprintable(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
 }
 
 // `CON`, `COM1`, and the like name devices on Windows even with an extension
@@ -178,31 +176,20 @@ mod tests {
     }
 
     #[test]
-    fn show_line_breaks_replaces_each_line_break_with_the_symbol() {
-        let cases = [
-            ("\n", "\u{21B5}"),
-            ("\u{0B}", "\u{21B5}"),
-            ("\u{0C}", "\u{21B5}"),
-            ("\r", "\u{21B5}"),
-            ("\u{85}", "\u{21B5}"),
-            ("\u{2028}", "\u{21B5}"),
-            ("\u{2029}", "\u{21B5}"),
-            ("\r\n", "\u{21B5}"),
-            ("\n\r", "\u{21B5}\u{21B5}"),
-            ("\r\u{2028}", "\u{21B5}\u{21B5}"),
+    fn hide_unprintable_replaces_each_unprintable_character() {
+        let unprintable = [
+            '\0', '\t', '\u{1f}', '\u{7f}', '\u{80}', '\u{9f}', '\u{2028}', '\u{2029}', '\u{202A}',
+            '\u{202E}', '\u{2066}', '\u{2069}',
         ];
-        for (text, expected) in cases {
-            assert_eq!(show_line_breaks(text.to_owned()), expected, "{text:?}");
+        for c in unprintable {
+            assert_eq!(hide_unprintable(format!("a{c}b")), "a?b", "{c:?}");
         }
+        assert_eq!(hide_unprintable("Icon\r\n".to_owned()), "Icon??");
     }
 
     #[test]
-    fn show_line_breaks_keeps_other_characters() {
-        assert_eq!(
-            show_line_breaks(
-                "Icon\r\nメモ \t\u{1}\u{0E}\u{84}\u{86}\u{2027}\u{202A}.txt".to_owned()
-            ),
-            "Icon\u{21B5}メモ \t\u{1}\u{0E}\u{84}\u{86}\u{2027}\u{202A}.txt"
-        );
+    fn hide_unprintable_keeps_other_characters() {
+        let text = "\u{30e1}\u{30e2} \u{a0}\u{3000}\u{200d}\u{200e}\u{2027}\u{202f}\u{2065}\u{206a}\u{e000}\u{fffd}.txt";
+        assert_eq!(hide_unprintable(text.to_owned()), text);
     }
 }

@@ -1116,10 +1116,7 @@ impl RenamePopup {
                 .take(range.len())
                 .map(|(index, (target, new))| PopupLine {
                     index,
-                    text: format!(
-                        "{} \u{2192} {new}",
-                        self.targets[target].name.to_string_lossy()
-                    ),
+                    text: format!("{} -> {new}", self.targets[target].name.to_string_lossy()),
                 })
                 .collect()
         })

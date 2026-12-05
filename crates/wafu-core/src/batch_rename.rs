@@ -199,7 +199,7 @@ fn first_error(
             return None;
         };
         Some(format!(
-            "{} \u{2192} {new}: {reason}",
+            "{} -> {new}: {reason}",
             target.name.to_string_lossy()
         ))
     })
@@ -338,26 +338,26 @@ mod tests {
     #[test]
     fn plan_rejects_names_that_cannot_be_made() {
         let cases = [
-            (replace("a", ""), Os::Linux, "a \u{2192} : empty name"),
+            (replace("a", ""), Os::Linux, "a -> : empty name"),
             (
                 RenameInput::Template("."),
                 Os::Linux,
-                "a \u{2192} .: invalid name",
+                "a -> .: invalid name",
             ),
             (
                 RenameInput::Template(".."),
                 Os::Linux,
-                "a \u{2192} ..: invalid name",
+                "a -> ..: invalid name",
             ),
             (
                 RenameInput::Template("b/c"),
                 Os::Linux,
-                "a \u{2192} b/c: contains a separator",
+                "a -> b/c: contains a separator",
             ),
             (
                 RenameInput::Template("b\\c"),
                 Os::Windows,
-                "a \u{2192} b\\c: contains a separator",
+                "a -> b\\c: contains a separator",
             ),
         ];
         for (input, os, expected) in cases {
@@ -378,17 +378,17 @@ mod tests {
             (
                 [file("A.txt"), file("a.jpg")],
                 "{stem}",
-                "a.jpg \u{2192} a: duplicate name",
+                "a.jpg -> a: duplicate name",
             ),
             (
                 [file("e\u{301}.txt"), file("\u{e9}.jpg")],
                 "{stem}",
-                "\u{e9}.jpg \u{2192} \u{e9}: duplicate name",
+                "\u{e9}.jpg -> \u{e9}: duplicate name",
             ),
             (
                 [file("a\u{3a3}.txt"), file("a\u{3c3}.jpg")],
                 "{stem}",
-                "a\u{3c3}.jpg \u{2192} a\u{3c3}: duplicate name",
+                "a\u{3c3}.jpg -> a\u{3c3}: duplicate name",
             ),
         ];
         for (targets, template, expected) in cases {
@@ -413,7 +413,7 @@ mod tests {
         assert_eq!(error("a.png"), None);
         assert_eq!(
             error("\u{e9}.png").as_deref(),
-            Some("a.txt \u{2192} \u{e9}.png: already exists")
+            Some("a.txt -> \u{e9}.png: already exists")
         );
     }
 
@@ -434,7 +434,7 @@ mod tests {
     fn plan_keeps_unchanged_targets_in_the_way() {
         let targets = [file("a"), file("b")];
         let plan = RenamePlan::new(&targets, replace("b", "a"), Some(&targets), Os::Linux);
-        assert_eq!(plan.error.as_deref(), Some("b \u{2192} a: already exists"));
+        assert_eq!(plan.error.as_deref(), Some("b -> a: already exists"));
     }
 
     #[test]
@@ -442,7 +442,7 @@ mod tests {
         let targets = [file("ab"), file("b")];
         let listing = [file("ab"), file("b"), file("a")];
         let plan = RenamePlan::new(&targets, replace("b", ""), Some(&listing), Os::Linux);
-        assert_eq!(plan.error.as_deref(), Some("ab \u{2192} a: already exists"));
+        assert_eq!(plan.error.as_deref(), Some("ab -> a: already exists"));
     }
 
     #[test]
@@ -450,7 +450,7 @@ mod tests {
         let targets = [file("Xa"), file("xa")];
         let listing = [file("Xa"), file("xa"), file("x")];
         let plan = RenamePlan::new(&targets, replace("a", ""), Some(&listing), Os::Linux);
-        assert_eq!(plan.error.as_deref(), Some("xa \u{2192} x: duplicate name"));
+        assert_eq!(plan.error.as_deref(), Some("xa -> x: duplicate name"));
     }
 
     #[cfg(unix)]
