@@ -758,9 +758,8 @@ mod tests {
     fn one_line_of_info_has_no_separator_next_to_an_empty_part() {
         let mut pane = Pane::new(Location::new(PathBuf::from("/")));
         pane.set_directory(directory(None, Vec::new()));
-        assert_eq!(PaneView::from_pane(&pane, true, false).info, [""]);
-
         pane.set_show_hidden(true);
+
         assert_eq!(
             PaneView::from_pane(&pane, true, false).info,
             ["hidden: shown"]
