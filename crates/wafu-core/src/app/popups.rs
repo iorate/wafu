@@ -17,7 +17,7 @@ use crate::popup::{
     ListPopup, ListTarget, MenuInput, PalettePopup, PasswordPurpose, Popup, Response, SearchPopup,
     SortPopup, menu_input,
 };
-use crate::text::{name_problem, same_name, show_line_breaks};
+use crate::text::{hide_unprintable, name_problem, same_name};
 use crate::view::{InputField, ItemKind, PopupItem, PopupLine, PopupLines, PopupView};
 
 impl App {
@@ -307,14 +307,14 @@ impl App {
             lines
                 .into_iter()
                 .map(|line| PopupLine {
-                    text: show_line_breaks(line.text),
+                    text: hide_unprintable(line.text),
                     ..line
                 })
                 .collect()
         };
         Some(PopupView {
-            message: view.message.map(show_line_breaks),
-            note: view.note.map(show_line_breaks),
+            message: view.message.map(hide_unprintable),
+            note: view.note.map(hide_unprintable),
             lines: view.lines.map(|view| PopupLines {
                 shown: lines(view.shown),
                 before: lines(view.before),
@@ -325,7 +325,7 @@ impl App {
                 items
                     .into_iter()
                     .map(|item| PopupItem {
-                        label: show_line_breaks(item.label),
+                        label: hide_unprintable(item.label),
                         ..item
                     })
                     .collect()
@@ -358,7 +358,7 @@ impl App {
             Popup::Sort(_) | Popup::Compare(_) | Popup::Choice(_) | Popup::Conflict(_) => None,
         };
         Some(match source {
-            Some(source) => format!("{label} -> {}", show_line_breaks(source)),
+            Some(source) => format!("{label} -> {}", hide_unprintable(source)),
             None => label,
         })
     }

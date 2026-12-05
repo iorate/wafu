@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::scroll::{self, LineRows};
-use crate::text::show_line_breaks;
+use crate::text::hide_unprintable;
 use crate::view::LineRanges;
 
 /// The log shown at the bottom of the window.
@@ -73,7 +73,7 @@ impl Log {
                 lines
                     .into_iter()
                     .skip(excess - dropped)
-                    .map(|line| Arc::from(show_line_breaks(line))),
+                    .map(|line| Arc::from(hide_unprintable(line))),
             )
             .collect();
         self.settle();

@@ -470,7 +470,7 @@ impl OperationLog {
                         }
                         EntryFate::Replaced => format!("Replaced {path}{from} to {to}"),
                         EntryFate::Renamed(name) => format!(
-                            "Renamed {path} \u{2192} {}{from} to {to}",
+                            "Renamed {path} -> {}{from} to {to}",
                             renamed(&path.to_string(), name)
                         ),
                     })
@@ -1043,10 +1043,7 @@ mod tests {
 
     #[test]
     fn a_failed_rename_names_the_pair_and_the_item_left_under_a_temporary_name() {
-        let mut log = done(
-            log(OperationKind::Rename, &["a \u{2192} b", "b \u{2192} a"]),
-            &[],
-        );
+        let mut log = done(log(OperationKind::Rename, &["a -> b", "b -> a"]), &[]);
         log.set_left("a".to_owned(), "t.tmp".to_owned());
 
         assert_eq!(
@@ -1055,7 +1052,7 @@ mod tests {
                 at_destination: false,
                 error: IoError::new("busy"),
             }),
-            ["Cannot rename b \u{2192} a in /s: busy (a left as t.tmp)"]
+            ["Cannot rename b -> a in /s: busy (a left as t.tmp)"]
         );
     }
 
@@ -1111,11 +1108,11 @@ mod tests {
         );
         assert_eq!(
             line("docs/n1", EntryFate::Renamed(OsString::from("n1 (2)"))).unwrap(),
-            "Renamed docs/n1 \u{2192} docs/n1 (2) from /s to /d"
+            "Renamed docs/n1 -> docs/n1 (2) from /s to /d"
         );
         assert_eq!(
             line("n2", EntryFate::Renamed(OsString::from("n2 (2)"))).unwrap(),
-            "Renamed n2 \u{2192} n2 (2) from /s to /d"
+            "Renamed n2 -> n2 (2) from /s to /d"
         );
     }
 

@@ -128,11 +128,11 @@ fn the_list_shows_only_the_targets_that_change_and_the_note_the_first_error() {
     harness.edit("a1");
     harness.edit_field(1, "c");
 
-    assert_eq!(shown_items(&harness), ["a1 \u{2192} c"]);
+    assert_eq!(shown_items(&harness), ["a1 -> c"]);
     assert_eq!(harness.view().popup.unwrap().lines.unwrap().count, 1);
     assert_eq!(
         harness.view().popup.unwrap().note.as_deref(),
-        Some("a1 \u{2192} c: already exists")
+        Some("a1 -> c: already exists")
     );
 }
 
@@ -156,7 +156,7 @@ fn a_name_hidden_from_the_list_is_still_in_the_way() {
 
     assert_eq!(
         harness.view().popup.unwrap().note.as_deref(),
-        Some("a \u{2192} .x: already exists")
+        Some("a -> .x: already exists")
     );
 }
 
@@ -241,7 +241,7 @@ fn a_finished_batch_rename_lists_the_items_renamed() {
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Renamed a1 \u{2192} a2, c1 \u{2192} c2 in {}",
+            "Renamed a1 -> a2, c1 -> c2 in {}",
             shown_place(LEFT)
         ))
     );
@@ -265,7 +265,7 @@ fn a_broken_cycle_unmarks_its_items_and_names_the_one_left_under_a_temporary_nam
     assert_eq!(
         harness.log().last().cloned(),
         Some(format!(
-            "Cannot rename 2 \u{2192} 3 in {}: busy (1 left as wafu-rename-0.tmp)",
+            "Cannot rename 2 -> 3 in {}: busy (1 left as wafu-rename-0.tmp)",
             shown_place(LEFT)
         ))
     );
@@ -484,18 +484,15 @@ fn an_area_reported_without_a_rename_popup_does_not_change_the_page_of_another_l
 }
 
 #[test]
-fn line_breaks_in_names_show_as_symbols_in_the_list_and_the_note() {
+fn unprintable_characters_in_names_are_hidden_in_the_list_and_the_note() {
     let mut harness = marked(&["a\r", "b"], &["a\r"]);
 
     harness.press("Ctrl+Shift+R");
     harness.edit("b");
 
     let popup = harness.view().popup.unwrap();
-    assert_eq!(shown_items(&harness), ["a\u{21b5} \u{2192} b"]);
-    assert_eq!(
-        popup.note.as_deref(),
-        Some("a\u{21b5} \u{2192} b: already exists")
-    );
+    assert_eq!(shown_items(&harness), ["a? -> b"]);
+    assert_eq!(popup.note.as_deref(), Some("a? -> b: already exists"));
 }
 
 // The files of `names` in the left pane, with those of `marks` marked and

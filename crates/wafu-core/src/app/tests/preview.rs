@@ -363,7 +363,7 @@ fn a_picked_encoding_shows_text_from_the_top_even_from_the_hex_dump() {
         Some(encoding_rs::SHIFT_JIS),
     ));
 
-    assert_eq!(harness.preview_lines(), ["a\0", "b"]);
+    assert_eq!(harness.preview_lines(), ["a?", "b"]);
 }
 
 #[test]
@@ -957,7 +957,7 @@ fn a_failed_decode_shows_the_message_in_place_of_the_image() {
 }
 
 #[test]
-fn a_failed_decode_shows_line_breaks_in_the_name_as_symbols() {
+fn a_failed_decode_hides_unprintable_characters_in_the_name() {
     let mut harness = Harness::start(LEFT, RIGHT);
     harness.load(Side::Left, vec![file("a\r.png")]);
     harness.press("Down");
@@ -967,10 +967,7 @@ fn a_failed_decode_shows_line_breaks_in_the_name_as_symbols() {
 
     assert_eq!(
         harness.view().preview.unwrap().content,
-        PreviewContent::Message(format!(
-            "Cannot preview {}: bad png",
-            shown(LEFT, "a\u{21B5}.png")
-        ))
+        PreviewContent::Message(format!("Cannot preview {}: bad png", shown(LEFT, "a?.png")))
     );
 }
 

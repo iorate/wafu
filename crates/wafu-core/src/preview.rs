@@ -6,7 +6,7 @@ use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::Encoding;
 
 use crate::config::byte_count;
-use crate::text::{LINE_BREAK_SYMBOL, is_line_break};
+use crate::text::is_unprintable;
 use crate::view::PreviewLine;
 
 const BINARY_PROBE: usize = 8 * 1024;
@@ -242,8 +242,9 @@ fn truncated_note(len: usize) -> String {
     format!("--- truncated: showing the first {} ---", byte_count(len))
 }
 
-// Splits at `\n`, `\r\n`, and `\r`, expands tabs, shows the other line breaks
-// as a symbol, and cuts lines that would be taller than a screen once wrapped.
+// Splits at `\n`, `\r\n`, and `\r`, expands tabs, shows the other unprintable
+// characters as `?`, and cuts lines that would be taller than a screen once
+// wrapped.
 // A trailing newline does not add a line.
 fn split_lines(text: &str) -> Vec<Line> {
     let mut lines = Vec::new();
@@ -274,11 +275,12 @@ fn split_lines(text: &str) -> Vec<Line> {
             let spaces = TAB_STOP - width % TAB_STOP;
             line.extend(std::iter::repeat_n(' ', spaces));
             width += spaces;
-        } else if is_line_break(c) {
-            // Not split here, so that line numbers stay as editors count them.
-            // Left as it is, the text layout would break the line here in rows
-            // the viewer does not count, and a cut line could outgrow a screen.
-            line.push_str(LINE_BREAK_SYMBOL);
+        } else if is_unprintable(c) {
+            // The line breaks among them are not split here, so that line
+            // numbers stay as editors count them. Left as they are, the text
+            // layout would break the line there in rows the viewer does not
+            // count, and a cut line could outgrow a screen.
+            line.push('?');
             width += 1;
         } else {
             line.push(c);
@@ -457,24 +459,24 @@ mod tests {
     }
 
     #[test]
-    fn other_line_breaks_are_shown_as_a_symbol_without_splitting() {
-        let text = "a\u{0B}b\u{0C}c\nd\u{85}e\u{2028}f\u{2029}g";
+    fn other_unprintable_characters_are_shown_as_question_marks_without_splitting() {
+        let text = "a\u{0B}b\u{0C}c\nd\u{85}e\u{2028}f\u{1}g";
 
         let document = Document::decode(text.as_bytes().to_vec(), false, None);
 
-        assert_eq!(texts(&document), ["a↵b↵c", "d↵e↵f↵g"]);
+        assert_eq!(texts(&document), ["a?b?c", "d?e?f?g"]);
         assert_eq!(numbers(&document), [1, 2]);
     }
 
     #[test]
-    fn a_line_break_symbol_counts_toward_the_cut() {
+    fn a_question_mark_counts_toward_the_cut() {
         let text = "\u{0C}".repeat(MAX_LINE_CHARS + 1);
 
         let document = Document::decode(text.into_bytes(), false, None);
 
         assert_eq!(
             texts(&document),
-            ["↵".repeat(MAX_LINE_CHARS), "↵".to_owned()]
+            ["?".repeat(MAX_LINE_CHARS), "?".to_owned()]
         );
     }
 

@@ -15,7 +15,7 @@ use crate::pane::RequestId;
 use crate::popup::{InputKind, InputPopup, ListPopup, PasswordPurpose, Popup};
 use crate::preview::{Document, DocumentMode, ImageData, is_image_name};
 use crate::scroll::{self, LineRows};
-use crate::text::show_line_breaks;
+use crate::text::hide_unprintable;
 use crate::view::{PreviewContent, PreviewPlacement, PreviewView, SharedImage};
 
 impl App {
@@ -420,7 +420,7 @@ impl App {
                 PreviewView {
                     placement: preview.placement,
                     content: match &preview.error {
-                        Some(error) => PreviewContent::Message(show_line_breaks(error.clone())),
+                        Some(error) => PreviewContent::Message(hide_unprintable(error.clone())),
                         None => PreviewContent::Image(preview.image.clone().map(SharedImage)),
                     },
                     marked,

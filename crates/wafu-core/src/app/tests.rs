@@ -109,7 +109,7 @@ fn extension_column_includes_the_dot() {
 }
 
 #[test]
-fn rows_show_line_breaks_in_the_name_and_the_extension_as_symbols() {
+fn rows_hide_unprintable_characters_in_the_name_and_the_extension() {
     let mut harness = Harness::start("/home/user", "/tmp");
 
     harness.load(Side::Left, vec![file("Icon\r.t\nxt")]);
@@ -117,7 +117,7 @@ fn rows_show_line_breaks_in_the_name_and_the_extension_as_symbols() {
     let row = &harness.view().left.rows[1];
     assert_eq!(
         (row.name.as_str(), row.extension.as_str()),
-        ("Icon\u{21B5}", ".t\u{21B5}xt")
+        ("Icon?", ".t?xt")
     );
 }
 
@@ -203,7 +203,7 @@ fn status_line_follows_an_external_command_with_its_line_as_written() {
     harness.press("?");
     harness.edit("$te");
 
-    assert_eq!(harness.view().status, "$term -> wt  -d '{dir}'\u{21B5}");
+    assert_eq!(harness.view().status, "$term -> wt  -d '{dir}'?");
 }
 
 #[test]
@@ -280,13 +280,13 @@ fn status_line_on_the_parent_row_spells_out_the_directory_itself() {
 }
 
 #[test]
-fn status_line_shows_line_breaks_in_the_name_as_symbols() {
+fn status_line_hides_unprintable_characters_in_the_name() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(Side::Left, vec![file("Icon\r")]);
 
     harness.press("Down");
 
-    assert_eq!(harness.view().status, "Icon\u{21B5} | -????????? | 0 bytes");
+    assert_eq!(harness.view().status, "Icon? | -????????? | 0 bytes");
 }
 
 #[test]
@@ -438,7 +438,7 @@ fn navigating_keeps_the_old_listing_until_the_new_one_arrives() {
 }
 
 #[test]
-fn reading_popup_shows_line_breaks_in_the_target_as_symbols() {
+fn reading_popup_hides_unprintable_characters_in_the_target() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(Side::Left, vec![dir("a\rb")]);
     harness.press("Down");
@@ -447,12 +447,12 @@ fn reading_popup_shows_line_breaks_in_the_target_as_symbols() {
 
     assert_eq!(
         harness.view().popup.unwrap().message,
-        Some(format!("Reading {}", shown("/home/user", "a\u{21B5}b")))
+        Some(format!("Reading {}", shown("/home/user", "a?b")))
     );
 }
 
 #[test]
-fn path_shows_line_breaks_in_the_location_as_symbols() {
+fn path_hides_unprintable_characters_in_the_location() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(Side::Left, vec![dir("a\rb")]);
     harness.press("Down");
@@ -460,11 +460,11 @@ fn path_shows_line_breaks_in_the_location_as_symbols() {
 
     harness.load(Side::Left, vec![]);
 
-    assert_eq!(harness.view().left.path, shown("/home/user", "a\u{21B5}b"));
+    assert_eq!(harness.view().left.path, shown("/home/user", "a?b"));
 }
 
 #[test]
-fn title_shows_line_breaks_in_the_location_as_symbols() {
+fn title_hides_unprintable_characters_in_the_location() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(Side::Left, vec![dir("a\rb")]);
     harness.press("Down");
@@ -474,7 +474,7 @@ fn title_shows_line_breaks_in_the_location_as_symbols() {
 
     assert_eq!(
         harness.view().title,
-        format!("{} - {APP_NAME}", shown("/home/user", "a\u{21B5}b"))
+        format!("{} - {APP_NAME}", shown("/home/user", "a?b"))
     );
 }
 
@@ -655,7 +655,7 @@ fn read_error_is_logged_and_the_pane_stays_where_it_was() {
 }
 
 #[test]
-fn log_shows_line_breaks_in_a_path_as_symbols() {
+fn log_hides_unprintable_characters_in_a_path() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(Side::Left, vec![dir("a\rb")]);
     harness.press("Down");
@@ -667,7 +667,7 @@ fn log_shows_line_breaks_in_a_path_as_symbols() {
         harness.log(),
         [format!(
             "Cannot read {}: permission denied",
-            shown("/home/user", "a\u{21B5}b")
+            shown("/home/user", "a?b")
         )]
     );
 }
@@ -1002,7 +1002,7 @@ fn filter_popup_applies_a_glob_and_shows_it_in_the_info_line() {
 }
 
 #[test]
-fn info_line_shows_line_breaks_in_the_filter_as_symbols() {
+fn info_line_hides_unprintable_characters_in_the_filter() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(Side::Left, vec![file("a\rb")]);
     harness.press(":");
@@ -1010,7 +1010,7 @@ fn info_line_shows_line_breaks_in_the_filter_as_symbols() {
 
     harness.press("Enter");
 
-    assert!(harness.view().left.info[0].ends_with("filter: a\u{21B5}*"));
+    assert!(harness.view().left.info[0].ends_with("filter: a?*"));
 }
 
 #[test]
@@ -2553,7 +2553,7 @@ fn history_popup_visits_a_place_of_the_other_pane_in_the_active_pane() {
 }
 
 #[test]
-fn history_popup_shows_line_breaks_in_the_places_as_symbols() {
+fn history_popup_hides_unprintable_characters_in_the_places() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(Side::Left, vec![dir("a\rb")]);
     harness.press("Down");
@@ -2565,7 +2565,7 @@ fn history_popup_shows_line_breaks_in_the_places_as_symbols() {
     assert_eq!(
         harness.popup_labels(),
         [
-            format!("{} *", shown("/home/user", "a\u{21B5}b")),
+            format!("{} *", shown("/home/user", "a?b")),
             shown_place("/home/user")
         ]
     );

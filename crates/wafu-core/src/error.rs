@@ -112,14 +112,14 @@ pub enum AppError {
     TerminatedBySignal { name: SpawnName, line: String },
     #[error("Cannot run {command}: the other pane has no location")]
     NoOtherLocation { command: Command },
-    #[error("Cannot rename {old} \u{2192} {new} in {}: {source}", dir.display())]
+    #[error("Cannot rename {old} -> {new} in {}: {source}", dir.display())]
     RenameFailed {
         dir: PathBuf,
         old: String,
         new: String,
         source: IoError,
     },
-    #[error("Cannot rename {old} \u{2192} {new} in {}: {reason}", dir.display())]
+    #[error("Cannot rename {old} -> {new} in {}: {reason}", dir.display())]
     BadNewName {
         dir: PathBuf,
         old: String,

@@ -572,7 +572,7 @@ impl App {
             operation.log.set_names(
                 pairs
                     .iter()
-                    .map(|(old, new)| format!("{old} \u{2192} {new}"))
+                    .map(|(old, new)| format!("{old} -> {new}"))
                     .collect(),
             );
             operation.renames = Some(RenameProgress {
@@ -679,7 +679,7 @@ impl App {
         match (change, error) {
             (Change::Renamed { from, to }, None) => {
                 self.log.push(format!(
-                    "Renamed {} \u{2192} {} in {}",
+                    "Renamed {} -> {} in {}",
                     file_name(&from),
                     file_name(&to),
                     from.parent().unwrap_or(Path::new("")).display()
