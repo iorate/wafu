@@ -1,5 +1,4 @@
-# CI checks licenses with this file, as cargo-about is too slow to run there.
-# Keep it in step with about.toml and the targets of the release workflow.
+# Keep in step with about.toml and the targets of the release workflow.
 
 [graph]
 targets = [
