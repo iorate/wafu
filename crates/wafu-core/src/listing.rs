@@ -23,7 +23,6 @@ pub struct SortSpec {
     pub descending: bool,
     pub dirs_first: bool,
     pub ignore_case: bool,
-    /// Digit runs in names compare by value.
     pub natural: bool,
 }
 
