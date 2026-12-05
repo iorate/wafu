@@ -586,9 +586,13 @@ fn kinds(tally: &Tally) -> String {
 
 fn state_line(pane: &Pane) -> String {
     let sort = pane.sort();
-    let descending = if sort.descending { " desc" } else { "" };
-    let hidden = if pane.show_hidden() { "on" } else { "off" };
-    let mut line = format!("sort: {}{descending} | hidden: {hidden}", sort.key.name());
+    let mut line = format!("sort: {}", sort.key.name());
+    if sort.descending {
+        line.push_str(" descending");
+    }
+    if pane.show_hidden() {
+        line.push_str(" | hidden");
+    }
     if let Some(filter) = pane.filter() {
         line.push_str(" | filter: ");
         line.push_str(&hide_unprintable(filter.to_string()));
@@ -750,10 +754,7 @@ mod tests {
         let mut pane = Pane::new(Location::new(PathBuf::from("/")));
         pane.set_directory(directory(None, Vec::new()));
 
-        assert_eq!(
-            PaneView::from_pane(&pane, true, false).info,
-            ["sort: name | hidden: off"]
-        );
+        assert_eq!(PaneView::from_pane(&pane, true, false).info, ["sort: name"]);
     }
 
     #[test]
@@ -815,14 +816,11 @@ mod tests {
     }
 
     #[test]
-    fn state_shows_the_sort_key_and_whether_hidden_entries_are_shown() {
+    fn state_shows_only_the_sort_key_by_default() {
         let mut pane = Pane::new(Location::new(PathBuf::from("/")));
         pane.set_directory(directory(None, vec![]));
 
-        assert_eq!(
-            PaneView::from_pane(&pane, true, true).info[1],
-            "sort: name | hidden: off"
-        );
+        assert_eq!(PaneView::from_pane(&pane, true, true).info[1], "sort: name");
     }
 
     #[test]
@@ -839,7 +837,7 @@ mod tests {
 
         assert_eq!(
             PaneView::from_pane(&pane, true, true).info[1],
-            "sort: size desc | hidden: on | filter: *.txt"
+            "sort: size descending | hidden | filter: *.txt"
         );
     }
 

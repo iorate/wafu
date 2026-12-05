@@ -715,7 +715,7 @@ fn space_marks_and_moves_down_and_the_info_line_counts_marks() {
     assert_eq!(harness.cursor_name(Side::Left), "b");
     assert_eq!(
         harness.view().left.info,
-        ["1 dir 2 files | 1 dir 1 file marked (10 bytes) | sort: name | hidden: off"]
+        ["1 dir 2 files | 1 dir 1 file marked (10 bytes) | sort: name"]
     );
     assert_eq!(
         harness.view().left.marks.as_ref(),
@@ -976,7 +976,7 @@ fn toggle_hidden_shows_hidden_entries_and_clears_marks() {
     assert_eq!(harness.names(Side::Left), ["..", ".b", "a"]);
     assert_eq!(harness.marks(Side::Left), Vec::<String>::new());
     assert_eq!(harness.cursor_name(Side::Left), "a");
-    assert!(harness.view().left.info[0].ends_with("hidden: on"));
+    assert!(harness.view().left.info[0].ends_with("| hidden"));
 }
 
 #[test]
@@ -3669,10 +3669,7 @@ fn info_uses_two_lines_splits_the_info_on_reload() {
 
     harness.config("[filelist]\ninfo_uses_two_lines = true\n");
 
-    assert_eq!(
-        harness.view().left.info,
-        ["1 file", "sort: name | hidden: off"]
-    );
+    assert_eq!(harness.view().left.info, ["1 file", "sort: name"]);
 }
 
 #[test]
