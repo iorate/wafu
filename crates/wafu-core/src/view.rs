@@ -591,7 +591,7 @@ fn state_line(pane: &Pane) -> String {
         line.push_str(" descending");
     }
     if pane.show_hidden() {
-        line.push_str(" | hidden");
+        line.push_str(" | hidden: shown");
     }
     if let Some(filter) = pane.filter() {
         line.push_str(" | filter: ");
@@ -829,7 +829,7 @@ mod tests {
 
         assert_eq!(
             PaneView::from_pane(&pane, true, true).info[1],
-            "sort: size descending | hidden | filter: *.txt"
+            "sort: size descending | hidden: shown | filter: *.txt"
         );
     }
 
