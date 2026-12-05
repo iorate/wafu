@@ -1,8 +1,6 @@
-# CI checks the licenses against this file, because cargo-about is too slow to
-# run there. Keep it in step with about.toml and the release workflow, which
-# list the licenses.
+# CI checks licenses with this file, as cargo-about is too slow to run there.
+# Keep it in step with about.toml and the targets of the release workflow.
 
-# The targets of the release workflow.
 [graph]
 targets = [
     "x86_64-pc-windows-msvc",
@@ -11,9 +9,7 @@ targets = [
 ]
 
 [licenses]
-# As ignore-build-dependencies in about.toml: they do not end up in the binary.
 include-build = false
-# The same licenses as `accepted` in about.toml.
 allow = [
     "MIT",
     "Apache-2.0",

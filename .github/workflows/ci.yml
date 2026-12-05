@@ -112,8 +112,6 @@ jobs:
         with:
           tool: cargo-deny@0.22.3
 
-      # Makes a dependency under a license that deny.toml does not allow fail
-      # the pull request that brings it in, not the release.
       - name: cargo deny
         run: cargo deny --locked check licenses
 
