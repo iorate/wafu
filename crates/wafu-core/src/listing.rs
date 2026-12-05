@@ -17,21 +17,21 @@ pub struct Listing {
 
 /// The sort settings of a pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct SortSpec {
     pub key: SortKey,
     pub descending: bool,
     pub dirs_first: bool,
     pub ignore_case: bool,
+    pub natural: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortKey {
-    None,
     Name,
     Extension,
     Size,
     Time,
-    Natural,
 }
 
 impl Listing {
@@ -65,9 +65,7 @@ impl Listing {
             .map(|(index, entry)| (index, Keys::new(&collator, entry, sort.key)))
             .collect();
         let entries = &self.entries;
-        items.sort_by(|(a, ka), (b, kb)| {
-            compare(sort, (*a, &entries[*a], ka), (*b, &entries[*b], kb))
-        });
+        items.sort_by(|(a, ka), (b, kb)| compare(sort, (&entries[*a], ka), (&entries[*b], kb)));
         self.visible = items.into_iter().map(|(index, _)| index).collect();
     }
 
@@ -102,27 +100,18 @@ impl SortKey {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
-            Self::None => "none",
             Self::Name => "name",
             Self::Extension => "extension",
             Self::Size => "size",
             Self::Time => "time",
-            Self::Natural => "natural",
         }
     }
 
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        [
-            Self::None,
-            Self::Name,
-            Self::Extension,
-            Self::Size,
-            Self::Time,
-            Self::Natural,
-        ]
-        .into_iter()
-        .find(|key| key.name() == name)
+        [Self::Name, Self::Extension, Self::Size, Self::Time]
+            .into_iter()
+            .find(|key| key.name() == name)
     }
 }
 
@@ -133,6 +122,7 @@ impl Default for SortSpec {
             descending: false,
             dirs_first: true,
             ignore_case: true,
+            natural: false,
         }
     }
 }
@@ -151,20 +141,15 @@ impl Keys {
         } else {
             Vec::new()
         };
-        let name = if key == SortKey::None {
-            Vec::new()
-        } else {
-            sort_key(collator, &entry.name.to_string_lossy())
-        };
+        let name = sort_key(collator, &entry.name.to_string_lossy());
         Self { name, extension }
     }
 }
 
-// The root locale keeps the order the same on every machine. Numeric ordering
-// is what makes "natural" sort compare digit runs by value.
+// The root locale keeps the order the same on every machine.
 fn collator(sort: SortSpec) -> CollatorBorrowed<'static> {
     let mut prefs = CollatorPreferences::default();
-    prefs.numeric_ordering = Some(if sort.key == SortKey::Natural {
+    prefs.numeric_ordering = Some(if sort.natural {
         CollationNumericOrdering::True
     } else {
         CollationNumericOrdering::False
@@ -188,11 +173,7 @@ fn sort_key(collator: &CollatorBorrowed<'_>, text: &str) -> Vec<u8> {
     }
 }
 
-fn compare(
-    sort: SortSpec,
-    (index_a, a, keys_a): (usize, &Entry, &Keys),
-    (index_b, b, keys_b): (usize, &Entry, &Keys),
-) -> Ordering {
+fn compare(sort: SortSpec, (a, keys_a): (&Entry, &Keys), (b, keys_b): (&Entry, &Keys)) -> Ordering {
     if sort.dirs_first {
         let order = b.kind.is_dir_like().cmp(&a.kind.is_dir_like());
         if order != Ordering::Equal {
@@ -200,8 +181,7 @@ fn compare(
         }
     }
     let order = match sort.key {
-        SortKey::None => return reverse_if(index_a.cmp(&index_b), sort.descending),
-        SortKey::Name | SortKey::Natural => compare_names((a, keys_a), (b, keys_b)),
+        SortKey::Name => compare_names((a, keys_a), (b, keys_b)),
         SortKey::Extension => keys_a.extension.cmp(&keys_b.extension),
         SortKey::Size => sort_size(a).cmp(&sort_size(b)),
         SortKey::Time => a.modified.map(|t| t.at).cmp(&b.modified.map(|t| t.at)),
@@ -329,9 +309,9 @@ mod tests {
     }
 
     #[test]
-    fn natural_sort_compares_digit_runs_by_value() {
+    fn natural_order_compares_digit_runs_by_value() {
         let sort = SortSpec {
-            key: SortKey::Natural,
+            natural: true,
             ..SortSpec::default()
         };
         let listing = listing(
@@ -346,6 +326,18 @@ mod tests {
         );
 
         assert_eq!(names(&listing), ["a1", "a02", "a2", "a10", "b"]);
+    }
+
+    #[test]
+    fn natural_order_applies_to_extensions_too() {
+        let sort = SortSpec {
+            key: SortKey::Extension,
+            natural: true,
+            ..SortSpec::default()
+        };
+        let listing = listing(&[file("a.10", 0), file("a.9", 0)], sort);
+
+        assert_eq!(names(&listing), ["a.9", "a.10"]);
     }
 
     #[test]
@@ -429,30 +421,6 @@ mod tests {
         );
 
         assert_eq!(names(&listing), ["unknown", "old", "new"]);
-    }
-
-    #[test]
-    fn none_sort_keeps_read_order() {
-        let sort = SortSpec {
-            key: SortKey::None,
-            ..SortSpec::default()
-        };
-        let listing = listing(&[file("c", 0), dir("z"), file("a", 0), dir("y")], sort);
-
-        assert_eq!(names(&listing), ["z", "y", "c", "a"]);
-    }
-
-    #[test]
-    fn none_sort_descending_reverses_read_order() {
-        let sort = SortSpec {
-            key: SortKey::None,
-            descending: true,
-            dirs_first: false,
-            ..SortSpec::default()
-        };
-        let listing = listing(&[file("c", 0), file("a", 0), file("b", 0)], sort);
-
-        assert_eq!(names(&listing), ["b", "a", "c"]);
     }
 
     fn listing(entries: &[Entry], sort: SortSpec) -> Listing {

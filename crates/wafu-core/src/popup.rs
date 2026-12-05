@@ -21,13 +21,11 @@ use crate::scroll::{self, LineRows};
 use crate::text::nfc;
 use crate::view::{InputField, ItemKind, PopupItem, PopupLine, PopupLines};
 
-const SORT_ROWS: [(SortRow, &str, Option<char>); 10] = [
-    (SortRow::Key(SortKey::None), "None", Some('N')),
-    (SortRow::Key(SortKey::Name), "Name", Some('F')),
+const SORT_ROWS: [(SortRow, &str, Option<char>); 9] = [
+    (SortRow::Key(SortKey::Name), "Name", Some('N')),
     (SortRow::Key(SortKey::Extension), "Extension", Some('E')),
     (SortRow::Key(SortKey::Size), "Size", Some('S')),
     (SortRow::Key(SortKey::Time), "Time", Some('T')),
-    (SortRow::Key(SortKey::Natural), "Name (natural)", Some('X')),
     (SortRow::Separator, "", None),
     (SortRow::Flag(SortFlag::Descending), "Descending", Some('D')),
     (
@@ -40,6 +38,7 @@ const SORT_ROWS: [(SortRow, &str, Option<char>); 10] = [
         "Case-insensitive",
         Some('C'),
     ),
+    (SortRow::Flag(SortFlag::Natural), "Natural order", Some('X')),
 ];
 
 const COMPARE_ROWS: [(CompareRow, &str, Option<char>); 6] = [
@@ -456,6 +455,7 @@ impl SortPopup {
             SortFlag::Descending => self.draft.descending,
             SortFlag::DirsFirst => self.draft.dirs_first,
             SortFlag::IgnoreCase => self.draft.ignore_case,
+            SortFlag::Natural => self.draft.natural,
         }
     }
 
@@ -464,6 +464,7 @@ impl SortPopup {
             SortFlag::Descending => &mut self.draft.descending,
             SortFlag::DirsFirst => &mut self.draft.dirs_first,
             SortFlag::IgnoreCase => &mut self.draft.ignore_case,
+            SortFlag::Natural => &mut self.draft.natural,
         }
     }
 }
@@ -1207,6 +1208,7 @@ enum SortFlag {
     Descending,
     DirsFirst,
     IgnoreCase,
+    Natural,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1658,7 +1660,7 @@ mod tests {
             ..SortSpec::default()
         });
 
-        assert_eq!(popup.cursor, 3);
+        assert_eq!(popup.cursor, 2);
         let items = popup.items();
         let rows: Vec<(&str, &str, ItemKind)> = items
             .iter()
@@ -1667,16 +1669,15 @@ mod tests {
         assert_eq!(
             rows,
             [
-                ("None", "N", ItemKind::Choice),
-                ("Name", "F", ItemKind::Choice),
+                ("Name", "N", ItemKind::Choice),
                 ("Extension", "E", ItemKind::Choice),
                 ("Size *", "S", ItemKind::Choice),
                 ("Time", "T", ItemKind::Choice),
-                ("Name (natural)", "X", ItemKind::Choice),
                 ("", "", ItemKind::Separator),
                 ("Descending", "D", ItemKind::Check(false)),
                 ("Directories first", "G", ItemKind::Check(true)),
                 ("Case-insensitive", "C", ItemKind::Check(true)),
+                ("Natural order", "X", ItemKind::Check(false)),
             ]
         );
         assert_eq!(popup.rows(), items.len());
@@ -1689,11 +1690,13 @@ mod tests {
         assert_eq!(menu_input(&mut popup, key("D"), PAGE), Response::Stay);
         assert_eq!(menu_input(&mut popup, key("G"), PAGE), Response::Stay);
         assert_eq!(menu_input(&mut popup, key("C"), PAGE), Response::Stay);
+        assert_eq!(menu_input(&mut popup, key("X"), PAGE), Response::Stay);
         let toggled = SortSpec {
+            key: SortKey::Name,
             descending: true,
             dirs_first: false,
             ignore_case: false,
-            ..SortSpec::default()
+            natural: true,
         };
         assert_eq!(popup.draft, toggled);
         assert_eq!(
@@ -1708,7 +1711,7 @@ mod tests {
     #[test]
     fn sort_popup_enter_on_a_toggle_confirms_the_draft_without_flipping_it() {
         let mut popup = SortPopup::new(SortSpec::default());
-        popup.cursor = 7;
+        popup.cursor = 5;
 
         assert_eq!(menu_input(&mut popup, key("Space"), PAGE), Response::Stay);
         let toggled = SortSpec {
@@ -1873,12 +1876,12 @@ mod tests {
     fn menu_input_passes_a_separator_in_the_direction_of_a_page_move() {
         let mut popup = SortPopup::new(SortSpec::default());
 
-        popup.cursor = 3;
+        popup.cursor = 1;
         menu_input(&mut popup, key("PageDown"), PAGE);
-        assert_eq!(popup.cursor, 7);
-        popup.cursor = 9;
-        menu_input(&mut popup, key("PageUp"), PAGE);
         assert_eq!(popup.cursor, 5);
+        popup.cursor = 7;
+        menu_input(&mut popup, key("PageUp"), PAGE);
+        assert_eq!(popup.cursor, 3);
     }
 
     #[test]
