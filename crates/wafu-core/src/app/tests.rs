@@ -956,7 +956,7 @@ fn marks_are_dropped_on_navigation_and_do_not_come_back() {
 // Display settings
 
 #[test]
-fn toggle_hidden_shows_hidden_entries_and_clears_marks() {
+fn toggle_hidden_shows_hidden_entries() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(
         Side::Left,
@@ -969,12 +969,10 @@ fn toggle_hidden_shows_hidden_entries_and_clears_marks() {
         ],
     );
     harness.press("Down");
-    harness.press("Space");
 
     harness.press(".");
 
     assert_eq!(harness.names(Side::Left), ["..", ".b", "a"]);
-    assert_eq!(harness.marks(Side::Left), Vec::<String>::new());
     assert_eq!(harness.cursor_name(Side::Left), "a");
     assert!(harness.view().left.info[0].ends_with("| hidden: shown"));
 }
@@ -1036,19 +1034,16 @@ fn filter_popup_starts_with_the_current_pattern() {
 }
 
 #[test]
-fn clear_filter_restores_the_listing_and_clears_marks() {
+fn clear_filter_restores_the_listing() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.load(Side::Left, vec![file("a.png"), file("b.txt")]);
     harness.press(":");
     harness.edit("*.png");
     harness.press("Enter");
-    harness.press("Down");
-    harness.press("Space");
 
     harness.press("*");
 
     assert_eq!(harness.names(Side::Left), ["..", "a.png", "b.txt"]);
-    assert_eq!(harness.marks(Side::Left), Vec::<String>::new());
     assert_eq!(harness.app().pane(Side::Left).filter(), None);
 }
 

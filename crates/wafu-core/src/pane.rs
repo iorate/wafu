@@ -309,14 +309,10 @@ impl Pane {
     }
 
     pub fn toggle_hidden(&mut self) {
-        self.show_hidden = !self.show_hidden;
-        // So that entries the user can no longer see are never acted on.
-        self.marks.clear();
-        self.refresh_view();
+        self.set_show_hidden(!self.show_hidden);
     }
 
-    /// Sets the hidden-file display without touching the marks, as when
-    /// restoring the saved state.
+    /// Sets the hidden-file display, as when restoring the saved state.
     pub fn set_show_hidden(&mut self, show_hidden: bool) {
         self.show_hidden = show_hidden;
         self.refresh_view();
@@ -332,8 +328,6 @@ impl Pane {
             return false;
         }
         self.filter = filter;
-        // So that entries the user can no longer see are never acted on.
-        self.marks.clear();
         self.refresh_view();
         true
     }
@@ -1122,7 +1116,7 @@ mod tests {
     }
 
     #[test]
-    fn toggle_hidden_shows_hidden_entries_and_clears_the_marks() {
+    fn toggle_hidden_keeps_the_marks_on_the_entries_still_shown() {
         let mut pane = Pane::new(Location::new(PathBuf::from("/")));
         pane.set_directory(directory(vec![
             Entry {
@@ -1131,23 +1125,28 @@ mod tests {
             },
             file("a"),
         ]));
+        pane.toggle_hidden();
+        pane.set_cursor(0);
+        pane.mark_down();
         pane.mark_down();
 
         pane.toggle_hidden();
 
-        assert_eq!(pane.row_count(), 2);
-        assert_eq!(marked(&pane), Vec::<String>::new());
+        assert_eq!(pane.row_count(), 1);
+        assert_eq!(marked(&pane), ["a"]);
     }
 
     #[test]
-    fn set_filter_applies_a_new_filter_and_clears_the_marks() {
+    fn set_filter_keeps_the_marks_on_the_entries_still_shown() {
         let mut pane = pane_with("/", &["a.png", "b.png", "c.txt"]);
+        pane.mark_down();
+        pane.set_cursor(2);
         pane.mark_down();
 
         assert!(pane.set_filter(Filter::parse("*.png").unwrap()));
 
         assert_eq!(pane.row_count(), 2);
-        assert_eq!(marked(&pane), Vec::<String>::new());
+        assert_eq!(marked(&pane), ["a.png"]);
     }
 
     #[test]
