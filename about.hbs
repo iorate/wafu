@@ -7,9 +7,9 @@
   warning, even with --fail. The icons of the Slint widgets are compiled into
   the binary under a license of their own, which no crate declares.
 
-  cargo-about gives the template licenses, each with the crates under it, and
-  no list of crates. So the sections come out in the order of the licenses, not
-  of the crate names, and a crate with two license files has two sections.
+  The list of crates is sorted by name but holds no license text, so each crate
+  is looked up in the used_by of every license. A crate with two license files
+  gets two sections.
 
   The crates of wafu itself are skipped. Their licenses are the LICENSE-MIT and
   LICENSE-APACHE next to this file.
@@ -54,9 +54,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-{{#each licenses}}
+{{#each crates}}
+{{#unless (or (eq package.name "wafu") (eq package.name "wafu-core") (eq package.name "wafu-io"))}}
+{{#each ../licenses}}
 {{#each used_by}}
-{{#unless (or (eq crate.name "wafu") (eq crate.name "wafu-core") (eq crate.name "wafu-io"))}}
+{{#if (eq crate.id ../../package.id)}}
 
 ================================================================================
 {{{crate.name}}} {{{crate.version}}}
@@ -65,6 +67,8 @@ SOFTWARE.
 {{{../name}}}
 
 {{{../text}}}
-{{/unless}}
+{{/if}}
 {{/each}}
+{{/each}}
+{{/unless}}
 {{/each}}
