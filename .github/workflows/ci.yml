@@ -38,6 +38,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The parent of HEAD, which the check for changed dependencies
+          # compares against.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Install Linux dependencies
@@ -58,7 +61,22 @@ jobs:
       - name: cargo test
         run: cargo test
 
+      # Generating the third-party licenses takes longer than clippy and the
+      # tests together, and only these files decide what comes out. HEAD is the
+      # merge commit of a pull request, so its parent is the base branch. A
+      # git diff that fails counts as a change.
+      - name: Check whether the dependencies changed
+        id: dependencies
+        run: |
+          if [[ "$EVENT_NAME" == workflow_dispatch ]] || ! git diff --quiet HEAD^ HEAD -- \
+            Cargo.lock ':(glob)**/Cargo.toml' about.toml scripts/third-party-licenses.py .github/workflows/ci.yml; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+
       - name: Install cargo-about
+        if: steps.dependencies.outputs.changed == 'true'
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-about@0.9.3
@@ -67,6 +85,7 @@ jobs:
       # it here makes a dependency under a license that about.toml does not
       # accept fail the pull request that brings it in, not the release.
       - name: Generate the third-party licenses
+        if: steps.dependencies.outputs.changed == 'true'
         run: python3 scripts/third-party-licenses.py --target "$TARGET" -o "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt"
         env:
           TARGET: ${{ matrix.target }}
