@@ -48,7 +48,7 @@ jobs:
             -C link-arg=/NODEFAULTLIB:libucrt.lib
 
       - name: Generate the third-party licenses
-        run: cargo about generate --locked --fail --target x86_64-pc-windows-msvc -c about.toml -m crates/wafu/Cargo.toml -o THIRD-PARTY-LICENSES.txt about.hbs
+        run: python3 scripts/third-party-licenses.py --target x86_64-pc-windows-msvc -o THIRD-PARTY-LICENSES.txt
 
       - name: Package
         run: |
@@ -90,7 +90,7 @@ jobs:
         run: cargo build --release --locked -p wafu
 
       - name: Generate the third-party licenses
-        run: cargo about generate --locked --fail --target aarch64-apple-darwin -c about.toml -m crates/wafu/Cargo.toml -o THIRD-PARTY-LICENSES.txt about.hbs
+        run: python3 scripts/third-party-licenses.py --target aarch64-apple-darwin -o THIRD-PARTY-LICENSES.txt
 
       - name: Package
         run: |
@@ -201,7 +201,7 @@ jobs:
           done
 
       - name: Generate the third-party licenses
-        run: cargo about generate --locked --fail --target x86_64-unknown-linux-gnu -c about.toml -m crates/wafu/Cargo.toml -o THIRD-PARTY-LICENSES.txt about.hbs
+        run: python3 scripts/third-party-licenses.py --target x86_64-unknown-linux-gnu -o THIRD-PARTY-LICENSES.txt
 
       - name: Package
         run: |
