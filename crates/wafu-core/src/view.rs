@@ -8,6 +8,7 @@ use crate::config::{
     monospace_family,
 };
 use crate::entry::{Entry, EntryKind, SpecialKind, TargetKind};
+use crate::listing::SortSpec;
 use crate::operation::plural;
 use crate::pane::Pane;
 use crate::preview::ImageData;
@@ -398,10 +399,12 @@ impl PaneView {
             unwatched: pane.unwatched(),
             info: if info_uses_two_lines {
                 vec![counts, state]
-            } else if counts.is_empty() {
-                vec![state]
             } else {
-                vec![format!("{counts} | {state}")]
+                let parts: Vec<_> = [counts, state]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect();
+                vec![parts.join(" | ")]
             },
             active,
         }
@@ -586,18 +589,20 @@ fn kinds(tally: &Tally) -> String {
 
 fn state_line(pane: &Pane) -> String {
     let sort = pane.sort();
-    let mut line = format!("sort: {}", sort.key.name());
-    if sort.descending {
-        line.push_str(" descending");
+    let mut segments = Vec::new();
+    // The direction has no label of its own, so it brings the key with it
+    // even when the key is the default.
+    if sort.key != SortSpec::default().key || sort.descending {
+        let descending = if sort.descending { " descending" } else { "" };
+        segments.push(format!("sort: {}{descending}", sort.key.name()));
     }
     if pane.show_hidden() {
-        line.push_str(" | hidden: shown");
+        segments.push("hidden: shown".to_owned());
     }
     if let Some(filter) = pane.filter() {
-        line.push_str(" | filter: ");
-        line.push_str(&hide_unprintable(filter.to_string()));
+        segments.push(format!("filter: {}", hide_unprintable(filter.to_string())));
     }
-    line
+    segments.join(" | ")
 }
 
 pub(crate) fn status_line(pane: &Pane) -> String {
@@ -750,11 +755,16 @@ mod tests {
     }
 
     #[test]
-    fn one_line_of_info_has_no_separator_when_nothing_is_shown() {
+    fn one_line_of_info_has_no_separator_next_to_an_empty_part() {
         let mut pane = Pane::new(Location::new(PathBuf::from("/")));
         pane.set_directory(directory(None, Vec::new()));
+        assert_eq!(PaneView::from_pane(&pane, true, false).info, [""]);
 
-        assert_eq!(PaneView::from_pane(&pane, true, false).info, ["sort: name"]);
+        pane.set_show_hidden(true);
+        assert_eq!(
+            PaneView::from_pane(&pane, true, false).info,
+            ["hidden: shown"]
+        );
     }
 
     #[test]
@@ -813,6 +823,25 @@ mod tests {
             counts(vec![link("broken", None)], &["broken"]),
             "1 file | 1 file marked (0 bytes)"
         );
+    }
+
+    #[test]
+    fn state_leaves_out_the_default_sort_but_names_the_key_of_a_descending_one() {
+        for (key, descending, expected) in [
+            (SortKey::Name, false, ""),
+            (SortKey::Name, true, "sort: name descending"),
+            (SortKey::Size, false, "sort: size"),
+        ] {
+            let mut pane = Pane::new(Location::new(PathBuf::from("/")));
+            pane.set_directory(directory(None, vec![]));
+            pane.set_sort(SortSpec {
+                key,
+                descending,
+                ..SortSpec::default()
+            });
+
+            assert_eq!(PaneView::from_pane(&pane, true, true).info[1], expected);
+        }
     }
 
     #[test]
