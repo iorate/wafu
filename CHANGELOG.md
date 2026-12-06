@@ -1,5 +1,11 @@
 # wafu
 
+## 0.8.1
+
+### Patch Changes
+
+- On Windows, a network path typed with forward slashes, such as `//server/share/dir`, now uses backslashes throughout instead of keeping `//server/share` as typed.
+
 ## 0.8.0
 
 ### Minor Changes
