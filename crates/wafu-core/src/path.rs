@@ -65,7 +65,7 @@ pub(crate) fn normalize(path: &Path) -> PathBuf {
     for component in path.components() {
         match component {
             Component::Prefix(value) => {
-                prefix = Some(value.as_os_str());
+                prefix = Some(value);
                 // A drive without a root, such as `D:`, means the current
                 // directory of that drive, which a pane has no use for.
                 has_root |= matches!(value.kind(), Prefix::Disk(_));
@@ -80,7 +80,21 @@ pub(crate) fn normalize(path: &Path) -> PathBuf {
     }
     let mut result = OsString::new();
     if let Some(prefix) = prefix {
-        result.push(prefix);
+        // A prefix is a single component, so it keeps the separators it was
+        // typed with. `/` separates only in these two kinds.
+        match prefix.kind() {
+            Prefix::UNC(server, share) => {
+                result.push(r"\\");
+                result.push(server);
+                result.push(r"\");
+                result.push(share);
+            }
+            Prefix::DeviceNS(name) => {
+                result.push(r"\\.\");
+                result.push(name);
+            }
+            _ => result.push(prefix.as_os_str()),
+        }
     }
     if has_root {
         result.push(MAIN_SEPARATOR_STR);
@@ -253,6 +267,21 @@ mod tests {
     fn normalize_keeps_a_windows_prefix() {
         for text in [r"C:\Users\me", r"\\server\share\x", r"\\?\C:\x"] {
             assert_eq!(normalize(Path::new(text)), PathBuf::from(text));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalize_spells_a_prefix_with_backslashes() {
+        for (text, expected) in [
+            ("//server/share/x", r"\\server\share\x"),
+            ("//./pipe/x", r"\\.\pipe\x"),
+        ] {
+            assert_eq!(
+                normalize(Path::new(text)),
+                PathBuf::from(expected),
+                "{text}"
+            );
         }
     }
 
