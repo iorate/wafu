@@ -231,6 +231,9 @@ jobs:
 
     timeout-minutes: 30
 
+    permissions:
+      contents: write
+
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -246,16 +249,6 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # With the token of the workflow, the release would be authored by
-      # github-actions[bot] instead of the bot app.
-      - name: Generate token
-        id: generate-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.BOT_CLIENT_ID }}
-          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
-          permission-contents: write
-
       - name: Create release
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -267,10 +260,14 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
             --notes-file "$RUNNER_TEMP/notes.md" dist/*
         env:
-          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
 
   packages:
     needs: release
+
+    environment:
+      name: bot
+      deployment: false
 
     runs-on: ubuntu-latest
 
