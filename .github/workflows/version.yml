@@ -153,6 +153,8 @@ jobs:
 
     if: needs.pull-request.outputs.release-wafu-core != '' || needs.pull-request.outputs.release-wafu-io != '' || needs.pull-request.outputs.release-wafu != ''
 
+    environment: publish
+
     runs-on: ubuntu-latest
 
     timeout-minutes: 30
