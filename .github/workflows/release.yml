@@ -56,7 +56,9 @@ jobs:
           stage="$RUNNER_TEMP/stage"
           mkdir "$stage" dist
           cp target/release/wafu.exe LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt "$stage/"
-          (cd "$stage" && 7z a -tzip "$GITHUB_WORKSPACE/dist/wafu-v$version-windows-x64.zip" wafu.exe LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt)
+          # Git Bash's tar comes first on PATH and cannot write a zip. 7-Zip is
+          # avoided as it comes with the runner image, not with Windows.
+          (cd "$stage" && "$(cygpath --sysdir)/tar.exe" -a -cf "$GITHUB_WORKSPACE/dist/wafu-v$version-windows-x64.zip" wafu.exe LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt)
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
