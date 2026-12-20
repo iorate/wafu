@@ -16,7 +16,7 @@ defaults:
 # release job only if running it again repairs its failure.
 #
 # The jobs with the bot environment hold the key of iorate-bot. What runs the
-# crates or changesette stays in the other jobs.
+# crates stays in the other jobs.
 jobs:
   version:
     runs-on: ubuntu-latest
@@ -233,7 +233,7 @@ jobs:
           done
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-          CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow # the crates of this release that a crate depends on are younger than min-publish-age
+          CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow # the crates released together are younger than min-publish-age
           VERSION: ${{ needs.version.outputs.version }}
 
   homebrew:
@@ -272,8 +272,6 @@ jobs:
           repositories: homebrew-tap
           permission-contents: write
 
-      # cargo-dist could generate the formula, but its fixed template can
-      # neither install an app bundle nor write the launcher script.
       - name: Update the Homebrew tap
         run: |
           macos_arm64_sha256="$(sha256sum "dist/wafu-app-v$VERSION-aarch64-apple-darwin.tar.gz" | cut -d ' ' -f 1)"
@@ -332,8 +330,6 @@ jobs:
           repositories: scoop-bucket
           permission-contents: write
 
-      # The bucket could update the manifest itself by polling for releases on
-      # a schedule, but that lags behind the release.
       - name: Update the Scoop bucket
         run: |
           checksum="$(sha256sum "dist/wafu-v$VERSION-x86_64-pc-windows-msvc.zip" | cut -d ' ' -f 1)"

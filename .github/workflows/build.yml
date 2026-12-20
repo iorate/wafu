@@ -52,14 +52,14 @@ jobs:
       - name: Generate the third-party licenses
         run: cargo about generate --locked --fail --target x86_64-pc-windows-msvc -c about.toml -m crates/wafu/Cargo.toml -o THIRD-PARTY-LICENSES.txt about.hbs
 
+      # Git Bash's tar, first on PATH, cannot write a zip. The tar that comes
+      # with Windows can.
       - name: Package
         run: |
           version="$(jq -re .version package.json)"
           stage="$RUNNER_TEMP/stage"
           mkdir "$stage" dist
           cp target/release/wafu.exe LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt "$stage/"
-          # Git Bash's tar comes first on PATH and cannot write a zip. 7-Zip is
-          # avoided as it comes with the runner image, not with Windows.
           (cd "$stage" && "$(cygpath --sysdir)/tar.exe" -a -cf "$GITHUB_WORKSPACE/dist/wafu-v$version-x86_64-pc-windows-msvc.zip" wafu.exe LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt)
 
       - name: Upload artifact
@@ -134,9 +134,7 @@ jobs:
 
     env:
       # The glibc of the oldest mainstream distribution still under vendor
-      # support (the RHEL 8 family), the line Python's manylinux_2_28 draws too.
-      # Anything lower would only add end-of-life systems. Raise it once that
-      # family leaves support.
+      # support (the RHEL 8 family). Raise it once that family leaves support.
       GLIBC_FLOOR: "2.28"
 
     steps:
@@ -171,13 +169,10 @@ jobs:
         with:
           tool: cargo-about@0.9.3
 
-      # A binary runs only on a glibc at least as new as the one it was linked
-      # against, and neither rustc nor cargo can choose that version: a plain
-      # cargo build would require the glibc of the runner. zig links against
-      # stubs of the version given after the target. Without that suffix it
-      # silently uses its own default, so the suffix must stay. An older runner
-      # image would lower the requirement only until the image is retired, and
-      # a static musl binary cannot dlopen the window system libraries.
+      # A plain cargo build would require the glibc of the runner. zig links
+      # against the version given after the target. An older runner image would
+      # lower the requirement only until the image is retired, and a static
+      # musl binary cannot dlopen the window system libraries.
       - name: Build
         run: cargo zigbuild --release --locked -p wafu --target "x86_64-unknown-linux-gnu.$GLIBC_FLOOR"
 
