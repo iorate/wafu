@@ -18,7 +18,7 @@ class Wafu < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/iorate/wafu/releases/download/v@VERSION@/wafu-v@VERSION@-macos-arm64.tar.gz"
+      url "https://github.com/iorate/wafu/releases/download/v@VERSION@/wafu-app-v@VERSION@-aarch64-apple-darwin.tar.gz"
       sha256 "@MACOS_ARM64_SHA256@"
     end
   end
@@ -27,7 +27,7 @@ class Wafu < Formula
   # and libraries and would not use Homebrew's.
   on_linux do
     on_intel do
-      url "https://github.com/iorate/wafu/releases/download/v@VERSION@/wafu-v@VERSION@-linux-x64.tar.gz"
+      url "https://github.com/iorate/wafu/releases/download/v@VERSION@/wafu-v@VERSION@-x86_64-unknown-linux-gnu.tar.gz"
       sha256 "@LINUX_X64_SHA256@"
     end
   end

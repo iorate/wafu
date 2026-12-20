@@ -1,0 +1,250 @@
+name: Build
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+# github.workflow is the name of the workflow that started the run, in a called
+# workflow too, so the group names this workflow itself. GitHub cancels a run
+# whose called workflow asks for a group the run already holds.
+concurrency:
+  group: ${{ github.workflow }}-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+
+      - name: Install cargo-about
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-about@0.9.3
+
+      - name: Build
+        run: cargo build --release --locked -p wafu
+        env:
+          RUSTFLAGS: >-
+            -C target-feature=+crt-static
+            -C link-arg=/DEFAULTLIB:ucrt.lib
+            -C link-arg=/NODEFAULTLIB:vcruntime.lib
+            -C link-arg=/NODEFAULTLIB:msvcrt.lib
+            -C link-arg=/NODEFAULTLIB:libucrt.lib
+
+      - name: Generate the third-party licenses
+        run: cargo about generate --locked --fail --target x86_64-pc-windows-msvc -c about.toml -m crates/wafu/Cargo.toml -o THIRD-PARTY-LICENSES.txt about.hbs
+
+      - name: Package
+        run: |
+          version="$(jq -re .version package.json)"
+          stage="$RUNNER_TEMP/stage"
+          mkdir "$stage" dist
+          cp target/release/wafu.exe LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt "$stage/"
+          # Git Bash's tar comes first on PATH and cannot write a zip. 7-Zip is
+          # avoided as it comes with the runner image, not with Windows.
+          (cd "$stage" && "$(cygpath --sysdir)/tar.exe" -a -cf "$GITHUB_WORKSPACE/dist/wafu-v$version-x86_64-pc-windows-msvc.zip" wafu.exe LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt)
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archives-windows
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+
+      - name: Install cargo-about
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-about@0.9.3
+
+      - name: Build
+        run: cargo build --release --locked -p wafu
+
+      - name: Generate the third-party licenses
+        run: cargo about generate --locked --fail --target aarch64-apple-darwin -c about.toml -m crates/wafu/Cargo.toml -o THIRD-PARTY-LICENSES.txt about.hbs
+
+      - name: Package
+        run: |
+          version="$(jq -re .version package.json)"
+          stage="$RUNNER_TEMP/stage"
+          app="$stage/wafu.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp target/release/wafu "$app/Contents/MacOS/"
+          cp crates/wafu/assets/Info.plist "$app/Contents/"
+          cp crates/wafu/assets/wafu.icns "$app/Contents/Resources/"
+          plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+          plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
+          codesign --force --deep --sign - "$app"
+          cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt "$stage/"
+          mkdir dist
+          # The license files also keep the archive from having a single
+          # top-level directory, which Homebrew would enter before installing,
+          # leaving the formula no wafu.app to install. COPYFILE_DISABLE keeps
+          # tar from adding ._* files, which would invalidate the signature of
+          # the bundle. The name is not wafu-v<version>-<target>, which
+          # cargo-binstall would take for an archive with the executable at
+          # its top.
+          COPYFILE_DISABLE=1 tar -czf "dist/wafu-app-v$version-aarch64-apple-darwin.tar.gz" -C "$stage" \
+            wafu.app LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archives-macos
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 60
+
+    env:
+      # The glibc of the oldest mainstream distribution still under vendor
+      # support (the RHEL 8 family), the line Python's manylinux_2_28 draws too.
+      # Anything lower would only add end-of-life systems. Raise it once that
+      # family leaves support.
+      GLIBC_FLOOR: "2.28"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libwayland-dev
+
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+          use-cache: false
+
+      - name: Install cargo-zigbuild
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-zigbuild@0.25.0
+
+      - name: Install cargo-about
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-about@0.9.3
+
+      # A binary runs only on a glibc at least as new as the one it was linked
+      # against, and neither rustc nor cargo can choose that version: a plain
+      # cargo build would require the glibc of the runner. zig links against
+      # stubs of the version given after the target. Without that suffix it
+      # silently uses its own default, so the suffix must stay. An older runner
+      # image would lower the requirement only until the image is retired, and
+      # a static musl binary cannot dlopen the window system libraries.
+      - name: Build
+        run: cargo zigbuild --release --locked -p wafu --target "x86_64-unknown-linux-gnu.$GLIBC_FLOOR"
+
+      # Everything else (Wayland, X11, xkbcommon, EGL, OpenGL) is loaded with
+      # dlopen. fontconfig is linked because loading it that way needs a direct
+      # dependency on fontique with the version Slint uses, and falls back to
+      # linking without a word when the two versions drift apart.
+      - name: Check the glibc requirement and the linked libraries
+        run: |
+          binary=target/x86_64-unknown-linux-gnu/release/wafu
+          glibc="$(readelf -W -V "$binary" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)"
+          echo "Highest glibc version required: $glibc"
+          if [[ "$(printf '%s\n' "$glibc" "$GLIBC_FLOOR" | sort -V | tail -n 1)" != "$GLIBC_FLOOR" ]]; then
+            echo "::error::wafu requires glibc $glibc, which is newer than $GLIBC_FLOOR"
+            exit 1
+          fi
+          mapfile -t needed < <(readelf -W -d "$binary" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p')
+          echo "Linked libraries: ${needed[*]}"
+          for library in "${needed[@]}"; do
+            case "$library" in
+              ld-linux-x86-64.so.2 | libc.so.6 | libdl.so.2 | libfontconfig.so.1 | libgcc_s.so.1 | libm.so.6 | libpthread.so.0) ;;
+              *)
+                echo "::error::wafu links $library, which is not expected to be on every host"
+                exit 1
+                ;;
+            esac
+          done
+
+      - name: Generate the third-party licenses
+        run: cargo about generate --locked --fail --target x86_64-unknown-linux-gnu -c about.toml -m crates/wafu/Cargo.toml -o THIRD-PARTY-LICENSES.txt about.hbs
+
+      - name: Package
+        run: |
+          version="$(jq -re .version package.json)"
+          stage="$RUNNER_TEMP/stage"
+          mkdir "$stage" dist
+          cp target/x86_64-unknown-linux-gnu/release/wafu crates/wafu/assets/wafu.png LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt "$stage/"
+          tar -czf "dist/wafu-v$version-x86_64-unknown-linux-gnu.tar.gz" -C "$stage" \
+            wafu wafu.png LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archives-linux
+          path: dist/*
+          if-no-files-found: error
+
+  crates:
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libwayland-dev
+
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+
+      - name: Package the crates
+        run: cargo package --workspace
