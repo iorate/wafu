@@ -108,15 +108,17 @@ jobs:
           plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
           plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
           codesign --force --deep --sign - "$app"
-          cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt "$stage/"
+          cp target/release/wafu LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt "$stage/"
           mkdir dist
+          COPYFILE_DISABLE=1 tar -czf "dist/wafu-v$version-aarch64-apple-darwin.tar.gz" -C "$stage" \
+            wafu LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt
           # The license files also keep the archive from having a single
           # top-level directory, which Homebrew would enter before installing,
           # leaving the formula no wafu.app to install. COPYFILE_DISABLE keeps
           # tar from adding ._* files, which would invalidate the signature of
           # the bundle. The name is not wafu-v<version>-<target>, which
-          # cargo-binstall would take for an archive with the executable at
-          # its top.
+          # cargo-binstall takes for an archive with the executable at its
+          # top.
           COPYFILE_DISABLE=1 tar -czf "dist/wafu-app-v$version-aarch64-apple-darwin.tar.gz" -C "$stage" \
             wafu.app LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt
 
