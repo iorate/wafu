@@ -67,8 +67,9 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # The members are what the Homebrew formula and the Scoop manifest take.
-      - name: Verify and extract the archive
+      # The members are what the Homebrew formula, the Scoop manifest, and
+      # cargo-binstall take.
+      - name: Verify and extract the archives
         run: |
           mkdir "$RUNNER_TEMP/wafu"
           case "$RUNNER_OS" in
@@ -80,6 +81,7 @@ jobs:
               tar -xzf "dist/wafu-app-v$VERSION-$TARGET.tar.gz" -C "$RUNNER_TEMP/wafu" \
                 wafu.app THIRD-PARTY-LICENSES.txt
               codesign --verify --deep --strict "$RUNNER_TEMP/wafu/wafu.app"
+              tar -xzf "dist/wafu-v$VERSION-$TARGET.tar.gz" -C "$RUNNER_TEMP/wafu" wafu
               ;;
             Windows)
               "$(cygpath --sysdir)/tar.exe" -xf "dist/wafu-v$VERSION-$TARGET.zip" -C "$RUNNER_TEMP/wafu" wafu.exe
@@ -94,17 +96,18 @@ jobs:
       - name: Run the binary
         if: runner.os != 'Windows'
         run: |
+          binaries=("$RUNNER_TEMP/wafu/wafu")
           if [[ "$RUNNER_OS" == macOS ]]; then
-            binary="$RUNNER_TEMP/wafu/wafu.app/Contents/MacOS/wafu"
-          else
-            binary="$RUNNER_TEMP/wafu/wafu"
+            binaries+=("$RUNNER_TEMP/wafu/wafu.app/Contents/MacOS/wafu")
           fi
-          output="$("$binary" --version)"
-          echo "$output"
-          if [[ "$output" != "wafu $VERSION" ]]; then
-            echo "::error::Unexpected output of wafu --version: $output"
-            exit 1
-          fi
+          for binary in "${binaries[@]}"; do
+            output="$("$binary" --version)"
+            echo "$output"
+            if [[ "$output" != "wafu $VERSION" ]]; then
+              echo "::error::Unexpected output of $binary --version: $output"
+              exit 1
+            fi
+          done
         env:
           VERSION: ${{ needs.version.outputs.version }}
 
