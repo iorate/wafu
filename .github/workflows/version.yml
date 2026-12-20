@@ -135,8 +135,6 @@ jobs:
     outputs:
       unreleased: ${{ steps.released.outputs.unreleased }}
 
-  # crates.io matches its trusted publisher against this workflow, the caller,
-  # and not against release.yml.
   release:
     needs: pull-request
 

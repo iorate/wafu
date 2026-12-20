@@ -12,10 +12,8 @@ defaults:
   run:
     shell: bash
 
-# The release and its tag are immutable once the release job has created them.
-# A job goes after it only if running the job again repairs its failure.
-# Repair it with "Re-run failed jobs": a re-run of all jobs finds the tag and
-# skips the release.
+# The release and its tag are immutable once created, so a job goes after the
+# release job only if running it again repairs its failure.
 #
 # The jobs with the bot environment hold the key of iorate-bot. What runs the
 # crates or changesette stays in the other jobs.
@@ -41,9 +39,6 @@ jobs:
   build:
     uses: ./.github/workflows/build.yml
 
-  # What the Homebrew formula and the Scoop manifest take from an archive,
-  # while a failure can still be fixed: once the release exists, its archives
-  # are what they get. Change them together.
   verify:
     needs:
       - version
@@ -72,6 +67,7 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # The members are what the Homebrew formula and the Scoop manifest take.
       - name: Verify and extract the archive
         run: |
           mkdir "$RUNNER_TEMP/wafu"
@@ -210,7 +206,7 @@ jobs:
     timeout-minutes: 30
 
     permissions:
-      id-token: write # crates.io Trusted Publishing (OIDC)
+      id-token: write
 
     steps:
       - name: Checkout
@@ -266,8 +262,6 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # The bot app must be installed on the tap as well, with write access to
-      # its contents.
       - name: Generate token
         id: generate-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -278,9 +272,8 @@ jobs:
           repositories: homebrew-tap
           permission-contents: write
 
-      # The formula is written from here on every release. cargo-dist could
-      # generate it, but its fixed template can neither install an app bundle
-      # nor write the launcher script.
+      # cargo-dist could generate the formula, but its fixed template can
+      # neither install an app bundle nor write the launcher script.
       - name: Update the Homebrew tap
         run: |
           macos_arm64_sha256="$(sha256sum "dist/wafu-app-v$VERSION-aarch64-apple-darwin.tar.gz" | cut -d ' ' -f 1)"
@@ -329,8 +322,6 @@ jobs:
           name: archives-windows
           path: dist
 
-      # The bot app must be installed on the bucket as well, with write access
-      # to its contents.
       - name: Generate token
         id: generate-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -341,9 +332,8 @@ jobs:
           repositories: scoop-bucket
           permission-contents: write
 
-      # The manifest is written from here on every release. The bucket could
-      # update it itself by polling for releases on a schedule, but that lags
-      # behind the release.
+      # The bucket could update the manifest itself by polling for releases on
+      # a schedule, but that lags behind the release.
       - name: Update the Scoop bucket
         run: |
           checksum="$(sha256sum "dist/wafu-v$VERSION-x86_64-pc-windows-msvc.zip" | cut -d ' ' -f 1)"
