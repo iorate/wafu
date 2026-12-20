@@ -1,5 +1,13 @@
 # wafu
 
+## 0.8.2
+
+### Patch Changes
+
+- The release now has a macOS archive with the `wafu` command alone, `wafu-v<version>-aarch64-apple-darwin.tar.gz`, next to the one with `wafu.app`.
+
+- The release archives are now named after their target: `wafu-v<version>-x86_64-pc-windows-msvc.zip`, `wafu-v<version>-x86_64-unknown-linux-gnu.tar.gz`, and `wafu-app-v<version>-aarch64-apple-darwin.tar.gz`, in place of `wafu-v<version>-windows-x64.zip`, `wafu-v<version>-linux-x64.tar.gz`, and `wafu-v<version>-macos-arm64.tar.gz`.
+
 ## 0.8.1
 
 ### Patch Changes
