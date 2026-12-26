@@ -1,6 +1,10 @@
 name: Build
 
 on:
+  pull_request:
+    paths:
+      - .github/workflows/build.yml
+      - rust-toolchain.toml
   workflow_call:
   workflow_dispatch:
 
@@ -155,47 +159,58 @@ jobs:
         with:
           cache: false
 
-      - name: Setup Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - name: Setup cargo-portable
+        uses: messense/setup-cargo-portable@a5d27f52155066817f33984aeae56dbe3a4477b4 # v1
         with:
-          version: 0.17.1
-          use-cache: false
-
-      - name: Install cargo-zigbuild
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
-        with:
-          tool: cargo-zigbuild@0.25.1
+          clang: "false"
 
       - name: Install cargo-about
         uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-about@0.9.3
 
-      # A plain cargo build would require the glibc of the runner. zig links
-      # against the version given after the target. An older runner image would
-      # lower the requirement only until the image is retired, and a static
-      # musl binary cannot dlopen the window system libraries.
+      # cargo-portable hides the libraries of the runner from pkg-config, and
+      # links the glibc of the runner once it is shown their directory. This
+      # prefix shows it fontconfig alone. The .pc file is written here because
+      # the one of the runner names that directory and requires freetype2.
+      - name: Stage fontconfig
+        run: |
+          prefix="$RUNNER_TEMP/fontconfig"
+          mkdir -p "$prefix/lib/pkgconfig"
+          ln -s "$(pkg-config --variable=libdir fontconfig)/libfontconfig.so" "$prefix/lib/"
+          printf '%s\n' \
+            'Name: Fontconfig' \
+            'Description: Font configuration and customization library' \
+            "Version: $(pkg-config --modversion fontconfig)" \
+            "Libs: -L$prefix/lib -lfontconfig" \
+            > "$prefix/lib/pkgconfig/fontconfig.pc"
+
+      # A plain cargo build would require the glibc of the runner.
+      # cargo-portable links against the version given after the target, and
+      # --audit fails the build if the binary requires a newer one. An older
+      # runner image would lower the requirement only until the image is
+      # retired, and a static musl binary cannot dlopen the window system
+      # libraries.
       - name: Build
-        run: cargo zigbuild --release --locked -p wafu --target "x86_64-unknown-linux-gnu.$GLIBC_FLOOR"
+        run: |
+          cargo portable build --release --locked -p wafu --audit \
+            --target "x86_64-unknown-linux-gnu.$GLIBC_FLOOR" \
+            --native-prefix "$RUNNER_TEMP/fontconfig"
 
       # Everything else (Wayland, X11, xkbcommon, EGL, OpenGL) is loaded with
       # dlopen. fontconfig is linked because loading it that way needs a direct
       # dependency on fontique with the version Slint uses, and falls back to
       # linking without a word when the two versions drift apart.
-      - name: Check the glibc requirement and the linked libraries
+      - name: Check the linked libraries
         run: |
           binary=target/x86_64-unknown-linux-gnu/release/wafu
-          glibc="$(readelf -W -V "$binary" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)"
-          echo "Highest glibc version required: $glibc"
-          if [[ "$(printf '%s\n' "$glibc" "$GLIBC_FLOOR" | sort -V | tail -n 1)" != "$GLIBC_FLOOR" ]]; then
-            echo "::error::wafu requires glibc $glibc, which is newer than $GLIBC_FLOOR"
-            exit 1
-          fi
           mapfile -t needed < <(readelf -W -d "$binary" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p')
           echo "Linked libraries: ${needed[*]}"
           for library in "${needed[@]}"; do
             case "$library" in
-              ld-linux-x86-64.so.2 | libc.so.6 | libdl.so.2 | libfontconfig.so.1 | libgcc_s.so.1 | libm.so.6 | libpthread.so.0) ;;
+              # Parts of glibc, which the binary requires anyway.
+              ld-linux-x86-64.so.2 | libc.so.6 | libdl.so.2 | libm.so.6 | libpthread.so.0 | librt.so.1) ;;
+              libfontconfig.so.1 | libgcc_s.so.1) ;;
               *)
                 echo "::error::wafu links $library, which is not expected to be on every host"
                 exit 1
