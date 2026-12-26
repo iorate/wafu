@@ -5486,7 +5486,7 @@ dependencies = [
 
 [[package]]
 name = "wafu"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "clap",
  "raw-window-handle",
@@ -5500,7 +5500,7 @@ dependencies = [
 
 [[package]]
 name = "wafu-core"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -5515,7 +5515,7 @@ dependencies = [
 
 [[package]]
 name = "wafu-io"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "arboard",
  "bzip2",
