@@ -182,7 +182,7 @@ jobs:
             'Name: Fontconfig' \
             'Description: Font configuration and customization library' \
             "Version: $(pkg-config --modversion fontconfig)" \
-            'Libs: -L${pcfiledir}/.. -lfontconfig' \
+            "Libs: -L$prefix/lib -lfontconfig" \
             > "$prefix/lib/pkgconfig/fontconfig.pc"
 
       # A plain cargo build would require the glibc of the runner.
