@@ -208,7 +208,9 @@ jobs:
           echo "Linked libraries: ${needed[*]}"
           for library in "${needed[@]}"; do
             case "$library" in
-              ld-linux-x86-64.so.2 | libc.so.6 | libdl.so.2 | libfontconfig.so.1 | libgcc_s.so.1 | libm.so.6 | libpthread.so.0 | librt.so.1) ;;
+              # Parts of glibc, which the binary requires anyway.
+              ld-linux-x86-64.so.2 | libc.so.6 | libdl.so.2 | libm.so.6 | libpthread.so.0 | librt.so.1) ;;
+              libfontconfig.so.1 | libgcc_s.so.1) ;;
               *)
                 echo "::error::wafu links $library, which is not expected to be on every host"
                 exit 1
