@@ -324,7 +324,7 @@ const NAMES: &[(Command, &str, &str)] = &[
     (
         Command::PreviewToggleMode,
         "preview_toggle_mode",
-        "Switch the text preview between text and a hex dump",
+        "Switch the text preview between text mode and binary mode",
     ),
     (
         Command::PreviewEncodings,
@@ -435,7 +435,7 @@ const NAMES: &[(Command, &str, &str)] = &[
     (
         Command::CalculateSizeOnDisk,
         "calculate_size_on_disk",
-        "Log the disk space taken by the marked items or the item under the cursor",
+        "Log the size on disk of the marked items or the item under the cursor",
     ),
     (
         Command::ShowFreeSpace,

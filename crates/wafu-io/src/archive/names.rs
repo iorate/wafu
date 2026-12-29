@@ -42,14 +42,9 @@ pub(crate) fn check_component(component: &str) -> Result<(), &'static str> {
     match name_problem(component, OS) {
         None => Ok(()),
         Some(NameProblem::Invalid | NameProblem::Separator) => Err(UNSAFE_NAME),
-        Some(NameProblem::Character) => {
-            Err("the entry name has a character that Windows does not allow")
-        }
-        // Windows drops these, so the entry would land under another name.
-        Some(NameProblem::Ending) => {
-            Err("the entry name ends with a dot or a space, which Windows does not allow")
-        }
-        Some(NameProblem::Device) => Err("the entry name is reserved for a device on Windows"),
+        // Windows drops a dot or a space at the end, so the entry would land
+        // under another name.
+        Some(problem) => Err(problem.reason()),
     }
 }
 

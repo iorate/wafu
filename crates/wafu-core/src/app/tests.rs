@@ -3563,7 +3563,7 @@ fn browse_linux_without_wsl_logs_it_and_frees_the_pane() {
 }
 
 #[test]
-fn a_tree_root_that_cannot_be_found_logs_the_command_and_the_error() {
+fn a_tree_root_that_cannot_be_found_logs_the_error() {
     let mut harness = Harness::start_on(Os::Windows, "/home/user", "/tmp");
     harness.press("Shift+T");
     harness.take_effects();
@@ -3576,7 +3576,7 @@ fn a_tree_root_that_cannot_be_found_logs_the_command_and_the_error() {
 
     assert_eq!(
         harness.log(),
-        ["Cannot run browse_network: Access is denied."]
+        ["Cannot show the directory tree: Access is denied."]
     );
 }
 
@@ -4575,7 +4575,7 @@ fn an_external_command_with_an_empty_placeholder_is_not_started() {
     assert_eq!(harness.take_effects(), Vec::new());
     assert_eq!(
         harness.log().last().map(String::as_str),
-        Some("Cannot start 7z: {marked_paths} is empty")
+        Some("Cannot run $pack: {marked_paths} is empty")
     );
 }
 

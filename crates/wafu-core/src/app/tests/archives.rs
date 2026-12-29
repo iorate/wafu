@@ -2448,7 +2448,7 @@ fn paste_files_is_refused_inside_an_archive() {
     assert_eq!(harness.take_effects(), vec![]);
     assert_eq!(
         harness.log(),
-        ["Cannot run paste_files: the pane is inside an archive"]
+        ["Cannot run paste_files: not available inside an archive"]
     );
 }
 

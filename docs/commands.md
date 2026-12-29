@@ -113,7 +113,7 @@ These commands work only in the text preview.
 | `preview_page_down` | `PageDown` | Scroll the text preview down one page |
 | `preview_top` | `Home` | Scroll to the top of the text preview |
 | `preview_bottom` | `End` | Scroll to the bottom of the text preview |
-| `preview_toggle_mode` | `Tab` | Switch the text preview between text and a hex dump |
+| `preview_toggle_mode` | `Tab` | Switch the text preview between text mode and binary mode |
 | `preview_encodings` | `C` | Decode the text preview with the encoding picked from the list |
 | `preview_edit` | `E` | Close the text preview and open its file in the editor |
 | `preview_close` | `Enter`, `Esc` | Close the preview (both previews) |
@@ -141,7 +141,7 @@ These commands work only in the text preview.
 | `paste_files` | `Alt+V` | Copy the files on the clipboard into the active pane |
 | `shell_menu` | `\` | Run a shell menu command on the marked items or the item under the cursor (Windows only) |
 | `calculate_size` | `Shift+I` | Log the total size of the marked items or the item under the cursor |
-| `calculate_size_on_disk` | `I` | Log the disk space taken by the marked items or the item under the cursor |
+| `calculate_size_on_disk` | `I` | Log the size on disk of the marked items or the item under the cursor |
 | `show_free_space` | `Alt+I` | Log the free space on the volume containing the active pane's directory |
 
 ## Archives

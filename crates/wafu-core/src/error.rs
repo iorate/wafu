@@ -39,8 +39,8 @@ pub enum AppError {
     },
     #[error("Cannot open {}: the symbolic link is broken", path.display())]
     BrokenLink { path: PathBuf },
-    #[error("Cannot open {}: not a regular file", path.display())]
-    NotRegularFile { path: PathBuf },
+    #[error("Cannot {verb} {}: not a regular file", path.display())]
+    NotRegularFile { verb: &'static str, path: PathBuf },
     #[error("Cannot open {}: not available; opened {}", path.display(), fallback.display())]
     Fallback { path: PathBuf, fallback: PathBuf },
     #[error("Cannot open {}: not available", path.display())]
@@ -51,8 +51,8 @@ pub enum AppError {
     WindowsOnly { command: Command },
     #[error("Cannot run {command}: WSL is not installed")]
     NoWsl { command: Command },
-    #[error("Cannot run {command}: {source}")]
-    TreeRootFailed { command: Command, source: IoError },
+    #[error("Cannot show the directory tree: {source}")]
+    TreeRootFailed { source: IoError },
     #[error("Cannot run {command}: not available inside an archive")]
     InArchive { command: Command },
     #[error("Cannot run {command}: no marks")]
@@ -87,8 +87,13 @@ pub enum AppError {
     UnknownCommand { command: Command },
     #[error("Cannot run command line: {source}")]
     InvalidCommandLine { source: CommandLineError },
-    #[error("Cannot start {program}: {source}")]
+    #[error("Cannot run {command}: {source}")]
     EmptyPlaceholder {
+        command: Command,
+        source: EmptyPlaceholder,
+    },
+    #[error("Cannot start {program}: {source}")]
+    EmptyEditorPlaceholder {
         program: String,
         source: EmptyPlaceholder,
     },
@@ -167,16 +172,14 @@ pub enum AppError {
     },
     #[error("Cannot copy {what} to the clipboard: {source}")]
     ClipboardFailed { what: String, source: IoError },
-    #[error("Cannot run {}: the pane is inside an archive", Command::PasteFiles)]
-    PasteIntoArchive,
     #[error("Cannot run {command}: the pane has no location")]
     NoLocation { command: Command },
     #[error("Cannot run {}: the clipboard has no files", Command::PasteFiles)]
     NoFilesToPaste,
     #[error("Cannot run {}: another command is in progress", Command::PasteFiles)]
     PasteInterrupted,
-    #[error("Cannot paste: {source}")]
-    PasteFailed { source: IoError },
+    #[error("Cannot read the clipboard: {source}")]
+    ClipboardReadFailed { source: IoError },
     #[error("Cannot open {}: {source}", path.display())]
     OpenFailed { path: PathBuf, source: IoError },
     #[error("Cannot preview {}: {source}", path.display())]

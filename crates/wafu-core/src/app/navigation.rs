@@ -519,7 +519,8 @@ impl App {
             }
             Some(entry) if entry.kind.is_special() => {
                 let path = location.base.join(&entry.name);
-                self.log.push(AppError::NotRegularFile { path }.to_string());
+                self.log
+                    .push(AppError::NotRegularFile { verb: "open", path }.to_string());
             }
             Some(entry) => {
                 if let Some(format) = ArchiveFormat::from_name(&entry.name) {
@@ -584,7 +585,8 @@ impl App {
         }
         if entry.kind.is_special() {
             let path = location.base.join(&entry.name);
-            self.log.push(AppError::NotRegularFile { path }.to_string());
+            self.log
+                .push(AppError::NotRegularFile { verb: "open", path }.to_string());
             return;
         }
         if let Some(error) = link_in_archive("open", &location, [&entry]) {
@@ -603,7 +605,8 @@ impl App {
         }
         if entry.kind.is_special() {
             let path = location.base.join(&entry.name);
-            self.log.push(AppError::NotRegularFile { path }.to_string());
+            self.log
+                .push(AppError::NotRegularFile { verb: "open", path }.to_string());
             return;
         }
         // A `..` row that is not a directory is the archive whose root the
@@ -903,7 +906,7 @@ impl App {
         };
         let error = match error {
             TreeRootError::NoWsl => AppError::NoWsl { command },
-            TreeRootError::Failed(source) => AppError::TreeRootFailed { command, source },
+            TreeRootError::Failed(source) => AppError::TreeRootFailed { source },
         };
         self.log.push(error.to_string());
     }

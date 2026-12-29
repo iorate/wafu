@@ -31,6 +31,7 @@ const NAME_AT: usize = std::mem::offset_of!(
 // core, which does not see the ones inside a directory.
 const NOT_REGULAR: &str = "not a regular file";
 const IS_DIRECTORY: &str = "the destination exists and is a directory";
+const NOT_DIRECTORY: &str = "the destination exists and is not a directory";
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const REPLACEMENT_PREFIX: &str = ".wafu-";
 
@@ -266,10 +267,7 @@ impl Worker<'_> {
         match fs::symlink_metadata(dst) {
             Ok(existing) if existing.is_dir() => {}
             Ok(_) => {
-                return Err(failure(
-                    src,
-                    "the destination exists and is not a directory",
-                ));
+                return Err(failure(src, NOT_DIRECTORY));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 fs::create_dir(dst).map_err(fail_dest(src))?;
@@ -507,11 +505,11 @@ impl Worker<'_> {
             self.done += 1;
             return Ok(complete);
         }
-        if meta.is_dir() || existing.is_dir() {
-            return Err(failure(
-                src,
-                "the destination exists and is of another kind",
-            ));
+        if existing.is_dir() {
+            return Err(failure(src, IS_DIRECTORY));
+        }
+        if meta.is_dir() {
+            return Err(failure(src, NOT_DIRECTORY));
         }
         match self.resolve_conflict(src, dst)? {
             Resolution::Overwrite => {
@@ -1819,6 +1817,24 @@ mod tests {
         assert_eq!(fs::read(dst.join("b2")).unwrap(), b"src b");
         assert!(!src.join("a").exists());
         assert!(!src.join("b").exists());
+    }
+
+    #[test]
+    fn moving_onto_a_file_or_directory_of_the_other_kind_is_an_error() {
+        let dir = TempDir::new().unwrap();
+        let (src, dst) = two_dirs(&dir, &["f"], &["d"]);
+        fs::create_dir(src.join("d")).unwrap();
+        fs::create_dir(dst.join("f")).unwrap();
+        let error = |name: &str| {
+            let (outcome, _, _) = run(&mv(&[src.join(name)], &dst), []);
+            let Outcome::Failed { error, .. } = outcome else {
+                panic!("expected a failure, got {outcome:?}");
+            };
+            error.to_string()
+        };
+
+        assert_eq!(error("f"), "the destination exists and is a directory");
+        assert_eq!(error("d"), "the destination exists and is not a directory");
     }
 
     #[test]
