@@ -23,7 +23,9 @@ pub enum NameProblem {
 }
 
 impl NameProblem {
-    pub(crate) fn reason(self) -> &'static str {
+    /// The reason for a log line whose subject is the item with the name.
+    #[must_use]
+    pub fn reason(self) -> &'static str {
         match self {
             Self::Invalid => "invalid name",
             Self::Separator => "contains a separator",

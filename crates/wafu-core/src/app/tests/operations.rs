@@ -167,6 +167,10 @@ fn an_operation_blocks_everything_but_cancel_and_new_window() {
 #[test]
 fn progress_is_shown_in_the_popup() {
     let mut harness = copying();
+    assert_eq!(
+        harness.view().popup.unwrap().message.as_deref(),
+        Some("0 done")
+    );
 
     harness.operation(OperationEvent::Progress {
         current: path(LEFT, "b"),
@@ -1764,7 +1768,7 @@ fn edit_refuses_a_special_file() {
     assert_eq!(
         harness.log(),
         [format!(
-            "Cannot open {}: not a regular file",
+            "Cannot edit {}: not a regular file",
             shown(LEFT, "fifo")
         )]
     );
@@ -2746,7 +2750,7 @@ fn a_clipboard_that_cannot_be_read_is_logged() {
     }));
 
     assert_eq!(harness.take_effects(), vec![]);
-    assert_eq!(harness.log(), ["Cannot paste: busy"]);
+    assert_eq!(harness.log(), ["Cannot read the clipboard: busy"]);
 }
 
 #[test]

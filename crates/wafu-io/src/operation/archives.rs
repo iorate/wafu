@@ -1117,10 +1117,17 @@ fn is_plain_relative(target: &str) -> bool {
 // A fresh directory under the system's temporary directory, left for the OS
 // to clean up. Not one fixed `wafu` directory, because the temporary directory
 // is shared between users on Linux and another user may already own that name.
-fn make_temp_dir() -> std::io::Result<PathBuf> {
+fn make_temp_dir() -> io::Result<PathBuf> {
+    make_temp_dir_in(&std::env::temp_dir())
+}
+
+fn make_temp_dir_in(dir: &Path) -> io::Result<PathBuf> {
     Ok(tempfile::Builder::new()
         .prefix(TEMP_PREFIX)
-        .tempdir_in(std::env::temp_dir())?
+        .tempdir_in(dir)
+        // tempfile adds the path it tried to the message and keeps the OS
+        // error out of reach; the log does not show temporary paths.
+        .map_err(|error| io::Error::from(error.kind()))?
         .keep())
 }
 
@@ -2317,8 +2324,8 @@ mod tests {
             skipped_errors(&events),
             [
                 "the entry name is unsafe",
-                "the entry name is reserved for a device on Windows",
-                "the entry name ends with a dot or a space, which Windows does not allow",
+                "reserved for a device on Windows",
+                "ends with a dot or a space, which Windows does not allow",
             ]
         );
         let written: Vec<_> = fs::read_dir(&dest)
@@ -3369,6 +3376,17 @@ mod tests {
             fs::read(zone_identifier(&dest.join("a.txt"))).unwrap(),
             ZONE
         );
+    }
+
+    #[test]
+    fn a_temporary_directory_that_cannot_be_made_fails_without_its_path() {
+        let dir = TempDir::new().unwrap();
+        let missing = dir.path().join("missing");
+
+        let error = make_temp_dir_in(&missing).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(!error.to_string().contains("missing"));
     }
 
     fn run(

@@ -10,7 +10,7 @@ wafu reads its settings from a [TOML](https://toml.io/) file and applies a chang
 | macOS | `~/Library/Application Support/wafu/config.toml` |
 | Linux | `$XDG_CONFIG_HOME/wafu/config.toml`, or `~/.config/wafu/config.toml` |
 
-`--config PATH` uses another file. The `edit_config` command (`Z` in the file list) opens the file in the [editor](#programs).
+`--config PATH` uses another file. The `edit_config` command opens the file in the [editor](#programs).
 
 An item you leave out takes its default. A mistake in the file is reported in the log.
 
@@ -22,10 +22,13 @@ An item you leave out takes its default. A mistake in the file is reported in th
 extends = "~/dotfiles/wafu/common.toml"      # or an array: extends = ["a.toml", "b.toml"]
 
 [programs]
-editor = "code {path}"
+editor = "code {path}"      # replaces what common.toml set
+
+[open_alternative]
+dir = ""                    # takes back what common.toml set
 ```
 
-The configuration file applies over what it extends, and each file in an array over the ones before it. Tables merge item by item; an array, such as `bookmarks`, is replaced as a whole. An empty string takes back what an extended file set: `editor = ""` brings back the default editor.
+The configuration file applies over what it extends, and each file in an array over the ones before it. Tables merge item by item; an array, such as `bookmarks`, is replaced as a whole.
 
 A relative path is taken from the directory of the file that names it.
 
@@ -140,7 +143,7 @@ size = 16
 
 <!-- /generated -->
 
-`[colors.light]` is used with the light theme and `[colors.dark]` with the dark one. Each color is written `"#rrggbb"` or `"#rgb"`.
+`[colors.light]` is used with the light theme and `[colors.dark]` with the dark one.
 
 <!-- generated:colors.themes -->
 
@@ -219,7 +222,7 @@ The lines typed into the dialogs of `run` and `run_command_line` follow the same
 
 ## `[open_alternative]`
 
-`open_alternative` (`Shift+Enter` in the file list) opens the item under the cursor in a program you choose for its kind:
+`open_alternative` opens the item under the cursor in a program you choose for its kind:
 
 ```toml
 [open_alternative]
@@ -229,7 +232,7 @@ dir = "code {path}"
 pdf = "sumatrapdf {path}"
 ```
 
-`dir` is for directories, and `[open_alternative.extensions]` for regular files by extension, archives and executable files included. Anything without a rule is opened as `open` (`Enter`) does.
+`dir` is for directories, and `[open_alternative.extensions]` for regular files by extension, archives and executable files included. Anything without a rule is opened as `open` does.
 
 The lines follow the rules of [external commands](#commands), with `{path}`, the item under the cursor, as their only placeholder.
 
@@ -245,7 +248,7 @@ The lines follow the rules of [external commands](#commands), with `{path}`, the
 "Ctrl+Q" = ""                # give the key back its default
 ```
 
-[commands.md](commands.md) lists every command with its default keys. The command palette (`?`) lists the commands available where you are, with the keys bound to them.
+[commands.md](commands.md) lists every command with its default keys. The command palette lists the commands available where you are, with the keys bound to them.
 
 A key is written as modifiers and a key name joined by `+`, as in `"Ctrl+Shift+Left"`. Case does not matter.
 

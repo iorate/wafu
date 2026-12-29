@@ -453,18 +453,14 @@ impl App {
         } else {
             operation.kind.title()
         };
-        let current = operation
-            .current
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_default();
+        let count = format!("{} {}", operation.done, operation.kind.progress());
+        let message = match &operation.current {
+            Some(path) => format!("{count}: {}", path.display()),
+            None => count,
+        };
         Some(PopupView {
             title: title.to_owned(),
-            message: Some(format!(
-                "{} {}: {current}",
-                operation.done,
-                operation.kind.progress()
-            )),
+            message: Some(message),
             progress: true,
             ..PopupView::default()
         })
@@ -761,7 +757,8 @@ impl App {
         }
         if entry.kind.is_special() {
             let path = location.base.join(&entry.name);
-            self.log.push(AppError::NotRegularFile { path }.to_string());
+            self.log
+                .push(AppError::NotRegularFile { verb: "edit", path }.to_string());
             return;
         }
         if let Some(error) = link_in_archive("edit", &location, [&entry]) {
@@ -1054,7 +1051,12 @@ impl App {
     pub(super) fn paste_files(&mut self, effects: &mut Vec<Effect>) {
         let location = self.active_pane().location();
         if location.in_archive() {
-            self.log.push(AppError::PasteIntoArchive.to_string());
+            self.log.push(
+                AppError::InArchive {
+                    command: Command::PasteFiles,
+                }
+                .to_string(),
+            );
             return;
         }
         if location.base.as_os_str().is_empty() {
@@ -1083,7 +1085,8 @@ impl App {
             }
             Ok(paths) => paths,
             Err(source) => {
-                self.log.push(AppError::PasteFailed { source }.to_string());
+                self.log
+                    .push(AppError::ClipboardReadFailed { source }.to_string());
                 return;
             }
         };

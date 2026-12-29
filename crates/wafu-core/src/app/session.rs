@@ -459,9 +459,13 @@ impl App {
                 cwd: expansion.dir.clone(),
                 extracted_from,
             }),
-            Err(source) => self
-                .log
-                .push(AppError::EmptyPlaceholder { program, source }.to_string()),
+            Err(source) => {
+                let error = match name {
+                    SpawnName::Command(command) => AppError::EmptyPlaceholder { command, source },
+                    SpawnName::Editor => AppError::EmptyEditorPlaceholder { program, source },
+                };
+                self.log.push(error.to_string());
+            }
         }
     }
 }
