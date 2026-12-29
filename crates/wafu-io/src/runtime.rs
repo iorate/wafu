@@ -203,8 +203,7 @@ impl Runtime {
                 program,
                 args,
                 cwd,
-                extracted_from,
-            } => self.spawn(name, program, args, &cwd, extracted_from),
+            } => self.spawn(name, program, args, &cwd),
             // A failure here has nowhere to go: the application is quitting.
             // A pane path or history entry that is not UTF-8 fails the whole
             // save, since TOML cannot hold it.
@@ -334,21 +333,13 @@ impl Runtime {
 
     // The start is reported before the child is waited for, so that a child
     // that ends at once is not reported as ended first.
-    fn spawn(
-        &self,
-        name: SpawnName,
-        program: String,
-        args: Vec<OsString>,
-        cwd: &Path,
-        extracted_from: Option<Location>,
-    ) {
+    fn spawn(&self, name: SpawnName, program: String, args: Vec<OsString>, cwd: &Path) {
         let child = spawn(&program, &args, Some(cwd), self.shell_env());
         (self.on_event)(IoEvent::Spawned {
             kind: SpawnKind::External {
                 name: name.clone(),
                 program: program.clone(),
                 args: args.clone(),
-                extracted_from: extracted_from.clone(),
             },
             error: io_error(child.as_ref()),
         });
@@ -359,7 +350,6 @@ impl Runtime {
                     name,
                     program,
                     args,
-                    extracted_from,
                     code: status.code(),
                 });
             });
@@ -1743,7 +1733,6 @@ mod tests {
             program: "wafu-no-such-program".to_owned(),
             args: Vec::new(),
             cwd: dir.path().to_path_buf(),
-            extracted_from: None,
         });
 
         let event = events.recv_timeout(TIMEOUT).unwrap();
@@ -1756,7 +1745,6 @@ mod tests {
                 name: SpawnName::Command(Command::External("x".to_owned())),
                 program: "wafu-no-such-program".to_owned(),
                 args: Vec::new(),
-                extracted_from: None,
             }
         );
         assert!(error.is_some());
@@ -1772,14 +1760,12 @@ mod tests {
             ("false", vec![])
         };
         let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
-        let place = Location::archive_root(dir.path().join("a.zip"), None);
 
         runtime.run(Effect::Spawn {
             name: SpawnName::Command(Command::External("x".to_owned())),
             program: program.to_owned(),
             args: args.clone(),
             cwd: dir.path().to_path_buf(),
-            extracted_from: Some(place.clone()),
         });
 
         assert_eq!(
@@ -1789,7 +1775,6 @@ mod tests {
                     name: SpawnName::Command(Command::External("x".to_owned())),
                     program: program.to_owned(),
                     args: args.clone(),
-                    extracted_from: Some(place.clone()),
                 },
                 error: None,
             }
@@ -1800,7 +1785,6 @@ mod tests {
                 name: SpawnName::Command(Command::External("x".to_owned())),
                 program: program.to_owned(),
                 args,
-                extracted_from: Some(place),
                 code: Some(1),
             }
         );

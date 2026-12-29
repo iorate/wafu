@@ -593,7 +593,7 @@ impl App {
             | InputKind::MarkGlob
             | InputKind::GoToPath { .. }
             | InputKind::Find { .. }
-            | InputKind::Run { .. }
+            | InputKind::Run
             | InputKind::RunCommandLine
             | InputKind::ArchivePassword { .. }
             | InputKind::Compress { .. } => return,
@@ -651,7 +651,7 @@ impl App {
                         dir: base,
                         ..self.file_expansion(path)
                     };
-                    self.spawn_editor(&expansion, None, effects);
+                    self.spawn_editor(&expansion, effects);
                 }
             }
             InputKind::ConflictRename { .. }
@@ -659,7 +659,7 @@ impl App {
             | InputKind::MarkGlob
             | InputKind::GoToPath { .. }
             | InputKind::Find { .. }
-            | InputKind::Run { .. }
+            | InputKind::Run
             | InputKind::RunCommandLine
             | InputKind::ArchivePassword { .. }
             | InputKind::Compress { .. } => {}
@@ -731,7 +731,7 @@ impl App {
                         dir,
                         ..self.file_expansion(path.clone())
                     };
-                    self.spawn_editor(&expansion, None, effects);
+                    self.spawn_editor(&expansion, effects);
                 }
                 if let Some(dir) = path.parent() {
                     self.show_created(dir, path.file_name().map(OsString::from), effects);
@@ -841,7 +841,7 @@ impl App {
             let entries = self.archive_entries(&location, std::slice::from_ref(&entry.name));
             self.start_temp(temp, entries, effects);
         } else {
-            self.open_run(&location.base.join(&entry.name), executable, None);
+            self.open_run(&location.base.join(&entry.name), executable);
         }
     }
 
@@ -849,7 +849,6 @@ impl App {
         &mut self,
         name: SpawnName,
         line: CommandLine,
-        extracted_from: Option<Location>,
         effects: &mut Vec<Effect>,
     ) {
         let pane = self.active_pane();
@@ -872,7 +871,7 @@ impl App {
         };
         let expansion = self.expansion();
         let Some(targets) = targets else {
-            self.spawn(name, &line, &expansion, extracted_from, effects);
+            self.spawn(name, &line, &expansion, effects);
             return;
         };
         let names: Vec<OsString> = targets
@@ -903,7 +902,7 @@ impl App {
         // itself, which needs no extraction. A line that is not going to
         // start has nothing extracted for it.
         if !targets.location.in_archive() || line.expand(&expansion).is_err() {
-            self.spawn(name, &line, &expansion, extracted_from, effects);
+            self.spawn(name, &line, &expansion, effects);
             return;
         }
         let entries = self.archive_entries(&targets.location, &names);
@@ -939,7 +938,7 @@ impl App {
             self.start_temp(temp, entries, effects);
         } else {
             let expansion = self.file_expansion(location.base.join(&entry.name));
-            self.spawn(name, &line, &expansion, None, effects);
+            self.spawn(name, &line, &expansion, effects);
         }
     }
 
@@ -1246,7 +1245,7 @@ impl App {
 
     fn edit_file(&mut self, path: PathBuf, effects: &mut Vec<Effect>) {
         let expansion = self.file_expansion(path);
-        self.spawn_editor(&expansion, None, effects);
+        self.spawn_editor(&expansion, effects);
     }
 
     // A pane showing what was renamed follows it to its new name. One
@@ -1472,7 +1471,7 @@ impl App {
         };
         match temp.action {
             TempAction::Edit => {
-                self.spawn_editor(&expansion, Some(temp.from), effects);
+                self.spawn_editor(&expansion, effects);
             }
             TempAction::OpenWithOs => {
                 if let (Some(path), Some(name)) = (expansion.paths.first(), temp.targets.first()) {
@@ -1483,11 +1482,11 @@ impl App {
             }
             TempAction::Run { executable } => {
                 if let Some(path) = expansion.paths.first() {
-                    self.open_run(path, executable, Some(temp.from));
+                    self.open_run(path, executable);
                 }
             }
             TempAction::Spawn { name, line } => {
-                self.spawn(name, &line, &expansion, Some(temp.from), effects);
+                self.spawn(name, &line, &expansion, effects);
             }
         }
     }

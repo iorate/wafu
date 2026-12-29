@@ -12,7 +12,7 @@ use crate::config::{Config, parse_config};
 use crate::entry::Entry;
 use crate::error::{AppError, IoError};
 use crate::external::{
-    CommandLine, Expansion, escape_braces, format_logged_line, quote_arg, quote_program,
+    CommandLine, Expansion, escape_braces, format_line, quote_arg, quote_program,
 };
 use crate::history::History;
 use crate::listing::{SortKey, SortSpec};
@@ -196,19 +196,14 @@ impl App {
         };
         let line = line.clone();
         let name = SpawnName::Command(Command::External(name.to_owned()));
-        self.start_line(name, line, None, effects);
+        self.start_line(name, line, effects);
     }
 
     // The path is quoted to read back as one word: as the program when it can
     // be started, so that arguments go after it, and otherwise as an argument,
     // so that a program goes before it. Its braces are doubled so that a name
     // like `{dir}` is not taken for a placeholder.
-    pub(super) fn open_run(
-        &mut self,
-        path: &Path,
-        executable: bool,
-        extracted_from: Option<Location>,
-    ) {
+    pub(super) fn open_run(&mut self, path: &Path, executable: bool) {
         let path = escape_braces(&path.to_string_lossy());
         let (text, caret) = if executable {
             let text = format!("{} ", quote_program(&path, self.os));
@@ -217,35 +212,33 @@ impl App {
         } else {
             (format!(" {}", quote_arg(&path, self.os)), 0)
         };
-        let kind = InputKind::Run { extracted_from };
+        let kind = InputKind::Run;
         let popup = InputPopup::single(kind, text, Some((caret, caret)));
         self.popup = Some(Popup::Input(popup));
     }
 
-    pub(super) fn run_line(
-        &mut self,
-        command: Command,
-        text: &str,
-        extracted_from: Option<Location>,
-        effects: &mut Vec<Effect>,
-    ) {
+    pub(super) fn run_line(&mut self, command: Command, text: &str, effects: &mut Vec<Effect>) {
         if text.trim().is_empty() {
             return;
         }
         let line = match CommandLine::parse(text, self.os) {
             Ok(line) => line,
             Err(source) => {
-                self.log
-                    .push(AppError::InvalidCommandLine { source }.to_string());
+                let error = AppError::InvalidCommandLine {
+                    command,
+                    line: text.to_owned(),
+                    source,
+                };
+                self.log.push(error.to_string());
                 return;
             }
         };
-        self.start_line(SpawnName::Command(command), line, extracted_from, effects);
+        self.start_line(SpawnName::Command(command), line, effects);
     }
 
     pub(super) fn edit_config(&mut self, effects: &mut Vec<Effect>) {
         let expansion = self.file_expansion(self.config_path.clone());
-        self.spawn_editor(&expansion, None, effects);
+        self.spawn_editor(&expansion, effects);
     }
 
     pub(super) fn spawned(&mut self, kind: SpawnKind, error: Option<IoError>) {
@@ -254,9 +247,8 @@ impl App {
                 name,
                 program,
                 args,
-                extracted_from,
             } => {
-                let line = format_logged_line(&program, &args, extracted_from.as_ref(), self.os);
+                let line = format_line(&program, &args, self.os);
                 match error {
                     None => format!("Started {name}: {line}"),
                     Some(source) => AppError::SpawnFailed { name, line, source }.to_string(),
@@ -275,13 +267,12 @@ impl App {
         name: SpawnName,
         program: &str,
         args: &[OsString],
-        extracted_from: Option<&Location>,
         code: Option<i32>,
     ) {
         if code == Some(0) {
             return;
         }
-        let line = format_logged_line(program, args, extracted_from, self.os);
+        let line = format_line(program, args, self.os);
         let error = match code {
             Some(code) => AppError::ExitedWithStatus { name, code, line },
             None => AppError::TerminatedBySignal { name, line },
@@ -432,14 +423,9 @@ impl App {
         }
     }
 
-    pub(super) fn spawn_editor(
-        &mut self,
-        expansion: &Expansion,
-        extracted_from: Option<Location>,
-        effects: &mut Vec<Effect>,
-    ) {
+    pub(super) fn spawn_editor(&mut self, expansion: &Expansion, effects: &mut Vec<Effect>) {
         let line = self.config.programs.editor.clone();
-        self.spawn(SpawnName::Editor, &line, expansion, extracted_from, effects);
+        self.spawn(SpawnName::Editor, &line, expansion, effects);
     }
 
     pub(super) fn spawn(
@@ -447,7 +433,6 @@ impl App {
         name: SpawnName,
         line: &CommandLine,
         expansion: &Expansion,
-        extracted_from: Option<Location>,
         effects: &mut Vec<Effect>,
     ) {
         let program = line.program().to_owned();
@@ -457,7 +442,6 @@ impl App {
                 program,
                 args,
                 cwd: expansion.dir.clone(),
-                extracted_from,
             }),
             Err(source) => {
                 let error = match name {

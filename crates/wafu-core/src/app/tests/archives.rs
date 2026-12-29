@@ -1037,7 +1037,6 @@ fn edit_on_the_parent_row_of_an_archive_root_opens_the_archive_file() {
             program: "xdg-open".to_owned(),
             args: vec![archive().into_os_string()],
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
 }
@@ -1496,11 +1495,10 @@ fn edit_inside_an_archive_extracts_to_a_temporary_directory_and_then_starts_the_
     let effects = harness.take_effects();
     assert!(matches!(
         effects.as_slice(),
-        [Effect::ReadDir { .. }, Effect::Spawn { program, args, cwd, extracted_from, .. }]
+        [Effect::ReadDir { .. }, Effect::Spawn { program, args, cwd, .. }]
             if program == "xdg-open"
                 && *args == vec![path(TEMP, "b.txt").into_os_string()]
                 && cwd == Path::new(LEFT)
-                && *extracted_from == Some(root())
     ));
     assert!(harness.popup().is_none());
     assert_eq!(harness.log(), Vec::<String>::new());
@@ -1567,7 +1565,6 @@ fn open_alternative_inside_an_archive_with_a_line_without_paths_starts_at_once()
             program: "term".to_owned(),
             args: vec![OsString::from("-n")],
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
 }
@@ -1735,7 +1732,7 @@ fn run_inside_an_archive_extracts_the_cursor_entry_alone_and_then_opens_the_dial
 }
 
 #[test]
-fn a_line_run_from_the_dialog_after_an_extraction_names_where_the_entry_was() {
+fn a_line_typed_into_the_dialog_after_an_extraction_is_started() {
     let mut harness = outside();
     harness.enter_archive(Side::Left, vec![file("b.txt"), executable("tool")]);
     harness.press("Down");
@@ -1750,8 +1747,7 @@ fn a_line_run_from_the_dialog_after_an_extraction_names_where_the_entry_was() {
     let effects = harness.take_effects();
     assert!(matches!(
         effects.as_slice(),
-        [Effect::Spawn { program, extracted_from, .. }]
-            if program == "other" && *extracted_from == Some(root())
+        [Effect::Spawn { program, .. }] if program == "other"
     ));
 }
 
@@ -1788,7 +1784,6 @@ fn run_command_line_inside_an_archive_without_paths_starts_at_once_in_the_direct
             program: "tool".to_owned(),
             args: vec![OsString::from(shown_place(LEFT))],
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
 }
@@ -1817,7 +1812,6 @@ fn run_command_line_inside_an_archive_with_paths_extracts_them_and_then_starts()
             program: "tool".to_owned(),
             args: vec![path(TEMP, "b.txt").into_os_string()],
             cwd: PathBuf::from(LEFT),
-            extracted_from: Some(root()),
         })
     );
 }
@@ -1908,7 +1902,6 @@ fn an_external_command_on_the_parent_row_of_an_archive_root_passes_the_archive_f
             program: "show".into(),
             args: vec![archive().into_os_string()],
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
     assert!(harness.popup().is_none());

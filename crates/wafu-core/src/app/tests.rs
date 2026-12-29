@@ -4530,7 +4530,6 @@ fn external_commands_expand_placeholders_and_report_their_start() {
                 OsString::from(shown_place("/tmp")),
             ],
             cwd: home.clone(),
-            extracted_from: None,
         }]
     );
 
@@ -4539,7 +4538,6 @@ fn external_commands_expand_placeholders_and_report_their_start() {
             name: SpawnName::Command(Command::External("term".to_owned())),
             program: "wt".to_owned(),
             args: vec![OsString::from("-d"), OsString::from("a b")],
-            extracted_from: None,
         },
         error: None,
     }));
@@ -4548,7 +4546,6 @@ fn external_commands_expand_placeholders_and_report_their_start() {
             name: SpawnName::Command(Command::External("term".to_owned())),
             program: "wt".to_owned(),
             args: vec![OsString::from("-d"), OsString::from("a b")],
-            extracted_from: Some(Location::archive_root(PathBuf::from("/d/a.zip"), None)),
         },
         error: Some(IoError::new("not found")),
     }));
@@ -4556,7 +4553,7 @@ fn external_commands_expand_placeholders_and_report_their_start() {
         harness.log()[1..],
         [
             r#"Started $term: wt -d "a b""#,
-            r#"Cannot start $term: wt -d "a b" (extracted from a.zip:/): not found"#
+            r#"Cannot start $term: wt -d "a b": not found"#
         ]
     );
 }
@@ -4677,32 +4674,30 @@ fn an_exit_other_than_success_is_logged() {
     let mut harness = Harness::start("/home/user", "/tmp");
     harness.take_effects();
 
-    let exited = |name, extracted_from, code| {
+    let exited = |name, code| {
         Msg::Io(IoEvent::Exited {
             name,
             program: "code".to_owned(),
             args: vec![OsString::from("a.txt")],
-            extracted_from,
             code,
         })
     };
     let term = || SpawnName::Command(Command::External("term".to_owned()));
-    let place = || Some(Location::archive_root(PathBuf::from("/d/a.zip"), None));
 
-    harness.send(exited(term(), None, Some(0)));
+    harness.send(exited(term(), Some(0)));
     assert_eq!(harness.log(), Vec::<String>::new());
 
-    harness.send(exited(term(), None, Some(1)));
-    harness.send(exited(term(), None, None));
-    harness.send(exited(SpawnName::Editor, place(), Some(2)));
-    harness.send(exited(SpawnName::Editor, place(), None));
+    harness.send(exited(term(), Some(1)));
+    harness.send(exited(term(), None));
+    harness.send(exited(SpawnName::Editor, Some(2)));
+    harness.send(exited(SpawnName::Editor, None));
     assert_eq!(
         harness.log(),
         [
             "Command $term exited with status 1: code a.txt",
             "Command $term was terminated by a signal: code a.txt",
-            "Editor exited with status 2: code a.txt (extracted from a.zip:/)",
-            "Editor was terminated by a signal: code a.txt (extracted from a.zip:/)"
+            "Editor exited with status 2: code a.txt",
+            "Editor was terminated by a signal: code a.txt"
         ]
     );
 }
@@ -4725,7 +4720,6 @@ fn external_commands_run_from_the_palette() {
             program: "wt".to_owned(),
             args: vec![OsString::from(shown("/home", "user"))],
             cwd: PathBuf::from(HOME),
-            extracted_from: None,
         }]
     );
 }
@@ -4748,7 +4742,6 @@ fn edit_config_opens_the_configuration_in_the_editor() {
             program: "code".to_owned(),
             args: vec![OsString::from("-w"), OsString::from(CONFIG_PATH)],
             cwd: PathBuf::from(HOME),
-            extracted_from: None,
         }]
     );
 }
