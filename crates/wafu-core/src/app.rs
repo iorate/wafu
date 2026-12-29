@@ -244,15 +244,12 @@ pub enum Effect {
     /// configuration turns it off.
     LoadShellEnv,
     /// Starts a program without a shell and without waiting for it. `name`
-    /// is what the log calls it. `extracted_from` is the place inside an
-    /// archive whose entries were extracted to the temporary paths in `args`;
-    /// it comes back with the start and the end.
+    /// is what the log calls it.
     Spawn {
         name: SpawnName,
         program: String,
         args: Vec<OsString>,
         cwd: PathBuf,
-        extracted_from: Option<Location>,
     },
     /// Writes the state file. The window geometry is filled in by the UI,
     /// which is the only layer that knows it.
@@ -409,7 +406,6 @@ pub enum SpawnKind {
         name: SpawnName,
         program: String,
         args: Vec<OsString>,
-        extracted_from: Option<Location>,
     },
     NewWindow {
         as_admin: bool,
@@ -527,7 +523,6 @@ pub enum IoEvent {
         name: SpawnName,
         program: String,
         args: Vec<OsString>,
-        extracted_from: Option<Location>,
         code: Option<i32>,
     },
     Operation(OperationEvent),
@@ -1083,9 +1078,8 @@ impl App {
                 name,
                 program,
                 args,
-                extracted_from,
                 code,
-            } => self.exited(name, &program, &args, extracted_from.as_ref(), code),
+            } => self.exited(name, &program, &args, code),
             IoEvent::Operation(event) => self.operation_event(event, effects),
             IoEvent::Changed { change, error } => {
                 self.changed(change, error, effects);

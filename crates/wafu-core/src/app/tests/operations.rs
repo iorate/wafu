@@ -1629,7 +1629,6 @@ fn new_text_names_and_opens_the_file_in_the_place_the_popup_was_opened_in() {
             program: "ed".to_owned(),
             args: vec![path(LEFT, "notes.txt").into_os_string()],
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
 }
@@ -1656,7 +1655,6 @@ fn new_text_without_creating_opens_the_editor_in_the_place_the_popup_was_opened_
             program: "ed".to_owned(),
             args: vec![OsString::from(shown(LEFT, "notes.txt"))],
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
 }
@@ -1736,7 +1734,6 @@ fn edit_opens_the_cursor_entry_whatever_is_marked() {
             program: "xdg-open".to_owned(),
             args: vec![OsString::from(shown(LEFT, "c"))],
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
 }
@@ -1796,7 +1793,6 @@ fn open_alternative_starts_the_rule_for_the_extension_on_the_cursor_entry_alone(
             program: "view".to_owned(),
             args: vec![OsString::from(shown(LEFT, "b.PDF"))],
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
 }
@@ -1818,7 +1814,6 @@ fn open_alternative_starts_the_dir_rule_on_a_directory() {
             program: "code".to_owned(),
             args: vec![OsString::from(shown(LEFT, "d"))],
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
 }
@@ -1840,7 +1835,6 @@ fn open_alternative_on_the_parent_row_starts_the_dir_rule_on_the_directory_itsel
             program: "code".to_owned(),
             args: vec![OsString::from(shown_place(LEFT))],
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
 }
@@ -2031,7 +2025,6 @@ fn run_starts_the_cursor_item_in_the_pane_directory() {
             program: shown(LEFT, "my tool"),
             args: Vec::new(),
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
 }
@@ -2104,7 +2097,6 @@ fn run_command_line_starts_the_line_with_its_placeholders_filled_in_the_pane_dir
             program: "tool".to_owned(),
             args: vec![OsString::from(shown(LEFT, "a"))],
             cwd: PathBuf::from(LEFT),
-            extracted_from: None,
         }]
     );
     assert!(harness.popup().is_none());
@@ -3032,7 +3024,6 @@ fn a_command_line_is_not_refused_for_a_name_it_does_not_use() {
             program: "tool".to_owned(),
             args: vec![path(WIN_LEFT, "a").into_os_string()],
             cwd: PathBuf::from(WIN_LEFT),
-            extracted_from: None,
         }]
     );
 }
