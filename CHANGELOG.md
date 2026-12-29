@@ -1,5 +1,13 @@
 # wafu
 
+## 0.8.4
+
+### Patch Changes
+
+- Reword several log lines so that the same situation reads the same in every command, and stop showing a trailing colon in the progress popup before the first item.
+
+- Stop appending `(extracted from …)` to the command lines in the log; a line now shows only what was run.
+
 ## 0.8.3
 
 ### Patch Changes
