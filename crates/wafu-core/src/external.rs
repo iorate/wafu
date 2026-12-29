@@ -306,10 +306,13 @@ pub(crate) fn format_logged_line(
     extracted_from: Option<&Location>,
     os: Os,
 ) -> String {
-    let line = format_line(program, args, os);
+    note_origin(&format_line(program, args, os), extracted_from)
+}
+
+pub(crate) fn note_origin(line: &str, extracted_from: Option<&Location>) -> String {
     match extracted_from {
         Some(place) => format!("{line} (extracted from {place})"),
-        None => line,
+        None => line.to_owned(),
     }
 }
 

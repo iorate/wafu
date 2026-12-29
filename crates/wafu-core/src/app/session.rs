@@ -12,7 +12,8 @@ use crate::config::{Config, parse_config};
 use crate::entry::Entry;
 use crate::error::{AppError, IoError};
 use crate::external::{
-    CommandLine, Expansion, escape_braces, format_logged_line, quote_arg, quote_program,
+    CommandLine, Expansion, escape_braces, format_logged_line, note_origin, quote_arg,
+    quote_program,
 };
 use crate::history::History;
 use crate::listing::{SortKey, SortSpec};
@@ -235,8 +236,13 @@ impl App {
         let line = match CommandLine::parse(text, self.os) {
             Ok(line) => line,
             Err(source) => {
-                self.log
-                    .push(AppError::InvalidCommandLine { source }.to_string());
+                let line = note_origin(text, extracted_from.as_ref());
+                let error = AppError::InvalidCommandLine {
+                    command,
+                    line,
+                    source,
+                };
+                self.log.push(error.to_string());
                 return;
             }
         };

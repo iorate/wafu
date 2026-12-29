@@ -1756,6 +1756,26 @@ fn a_line_run_from_the_dialog_after_an_extraction_names_where_the_entry_was() {
 }
 
 #[test]
+fn an_invalid_line_from_the_dialog_after_an_extraction_names_where_the_entry_was() {
+    let mut harness = outside();
+    harness.enter_archive(Side::Left, vec![file("b.txt"), executable("tool")]);
+    harness.press("Down");
+    harness.press("X");
+    harness.operation(OperationEvent::TempDir(PathBuf::from(TEMP)));
+    harness.finish(Outcome::Completed);
+    harness.take_effects();
+
+    harness.edit("'' -n");
+    harness.press("Enter");
+
+    assert_eq!(harness.take_effects(), vec![]);
+    assert_eq!(
+        harness.log(),
+        ["Cannot start run: '' -n (extracted from a.zip:/): no program given"]
+    );
+}
+
+#[test]
 fn run_on_a_link_inside_an_archive_is_refused() {
     let mut harness = outside();
     harness.enter_archive(Side::Left, vec![link("link")]);

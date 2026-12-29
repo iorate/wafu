@@ -85,8 +85,12 @@ pub enum AppError {
     StateUnreadable { path: PathBuf, source: StateError },
     #[error("Cannot run {command}: unknown command")]
     UnknownCommand { command: Command },
-    #[error("Cannot run command line: {source}")]
-    InvalidCommandLine { source: CommandLineError },
+    #[error("Cannot start {command}: {line}: {source}")]
+    InvalidCommandLine {
+        command: Command,
+        line: String,
+        source: CommandLineError,
+    },
     #[error("Cannot run {command}: {source}")]
     EmptyPlaceholder {
         command: Command,

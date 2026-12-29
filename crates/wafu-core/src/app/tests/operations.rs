@@ -2134,7 +2134,10 @@ fn a_command_line_without_a_program_is_logged() {
     harness.press("Enter");
 
     assert_eq!(harness.take_effects(), vec![]);
-    assert_eq!(harness.log(), ["Cannot run command line: no program given"]);
+    assert_eq!(
+        harness.log(),
+        ["Cannot start run_command_line: '' a: no program given"]
+    );
 }
 
 #[test]
