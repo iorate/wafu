@@ -94,6 +94,9 @@ fn trash_context() -> trash::TrashContext {
     trash::TrashContext::default()
 }
 
+// No test moves an item to the trash, because the item would land in the
+// trash of whoever runs the tests. Check that by hand.
+//
 // The error that carries an OS error exists only on these systems.
 #[cfg(all(test, not(any(windows, target_os = "macos"))))]
 mod tests {
