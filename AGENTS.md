@@ -25,6 +25,10 @@ Within a file, what is more visible comes first.
 
 A unit test covers the rules of its function or type. A `Harness` test covers the wiring from a command through those rules to an `Effect` or `view()`, with one representative case per path, and does not repeat the cases of a rule.
 
+## Implementation Rules
+
+Before adding or changing a command, a default key, a setting, a log line, the text of a popup or the info line, or the user documentation, read the matching section of `docs/implementation-rules.md`.
+
 ## Changesets
 
 Add a changeset for a change that users can see (behavior, settings, display, supported OSes), and for no other change: `changesette add --<bump> wafu -m "<summary>"`. The only package is `wafu`, and the three crates take its version.
