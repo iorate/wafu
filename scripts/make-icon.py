@@ -23,18 +23,22 @@ from pathlib import Path
 
 SIZES = (16, 20, 24, 28, 32, 48, 64, 128, 256)
 # Each icns entry is a PNG of the given size; the @2x entries, which a Retina
-# display asks for, have the size of their pixel count.
+# display asks for, have the size of their pixel count. The last number is the
+# size of the design on that canvas: 824/1024, as in the icon template of Apple,
+# rounded to an even number to keep the edges on whole pixels. macOS does not
+# always shrink an icon without this margin, and the Dock then shows it larger
+# than the others.
 ICNS_TYPES = (
-    (b"icp4", 16),
-    (b"icp5", 32),
-    (b"ic11", 32),
-    (b"ic12", 64),
-    (b"ic07", 128),
-    (b"ic13", 256),
-    (b"ic08", 256),
-    (b"ic14", 512),
-    (b"ic09", 512),
-    (b"ic10", 1024),
+    (b"icp4", 16, 14),
+    (b"icp5", 32, 26),
+    (b"ic11", 32, 26),
+    (b"ic12", 64, 52),
+    (b"ic07", 128, 104),
+    (b"ic13", 256, 206),
+    (b"ic08", 256, 206),
+    (b"ic14", 512, 412),
+    (b"ic09", 512, 412),
+    (b"ic10", 1024, 824),
 )
 # Sizes drawn on the pixel grid instead of scaled down, as (margin, frame,
 # stile, bar, glass line, paper height, glass height) in pixels. The design
@@ -42,11 +46,14 @@ ICNS_TYPES = (
 # the last column and row are transparent. Scaling the 64-unit design down
 # would make the lattice thinner than a pixel, and it would fade or vanish. The
 # image stays even-sized so that the OS does not rescale it, while a 2-pixel
-# stile would look too thick.
+# stile would look too thick. At 14, a margin would leave the paper
+# panels a single pixel high.
 GRID = {
+    14: (0, 1, 1, 1, 1, 2, 2),
     16: (1, 1, 1, 1, 1, 2, 2),
     20: (1, 1, 1, 1, 1, 3, 3),
     24: (2, 1, 1, 1, 1, 3, 5),
+    26: (2, 1, 1, 1, 1, 4, 4),
     28: (2, 1, 1, 1, 1, 4, 6),
     32: (3, 2, 1, 1, 2, 4, 5),
 }
@@ -242,18 +249,19 @@ def design(x, y, layout):
     return (*PAPER, 255)
 
 
-def render(size):
+def render(canvas, size):
     layout = layout_for(size)
+    offset = (canvas - layout.size) // 2
     rows = []
-    for py in range(layout.size):
+    for py in range(canvas):
         row = bytearray()
-        for px in range(layout.size):
+        for px in range(canvas):
             r = g = b = a = 0
             for sy in range(SUPERSAMPLE):
                 for sx in range(SUPERSAMPLE):
                     sr, sg, sb, sa = design(
-                        px + (sx + 0.5) / SUPERSAMPLE,
-                        py + (sy + 0.5) / SUPERSAMPLE,
+                        px - offset + (sx + 0.5) / SUPERSAMPLE,
+                        py - offset + (sy + 0.5) / SUPERSAMPLE,
                         layout,
                     )
                     r += sr * sa
@@ -265,9 +273,7 @@ def render(size):
                 row += bytes((r // a, g // a, b // a, a // count))
             else:
                 row += b"\0\0\0\0"
-        row += b"\0\0\0\0" * (size - layout.size)
         rows.append(bytes(row))
-    rows += [b"\0\0\0\0" * size] * (size - layout.size)
     return rows
 
 
@@ -350,8 +356,10 @@ def main():
     parser.add_argument("dir", nargs="?", type=Path, default=assets)
     out = parser.parse_args().dir
     out.mkdir(parents=True, exist_ok=True)
-    rendered = {
-        size: render(size) for size in sorted({*SIZES, *(s for _, s in ICNS_TYPES)})
+    rendered = {size: render(size, size) for size in SIZES}
+    icns_rendered = {
+        canvas: render(canvas, size)
+        for canvas, size in sorted({entry[1:] for entry in ICNS_TYPES})
     }
     images = [
         (
@@ -362,7 +370,12 @@ def main():
     ]
     (out / "wafu.ico").write_bytes(ico(images))
     (out / "wafu.icns").write_bytes(
-        icns([(kind, png(size, rendered[size])) for kind, size in ICNS_TYPES])
+        icns(
+            [
+                (kind, png(canvas, icns_rendered[canvas]))
+                for kind, canvas, _ in ICNS_TYPES
+            ]
+        )
     )
     (out / "wafu.png").write_bytes(png(SIZES[-1], rendered[SIZES[-1]]))
 
