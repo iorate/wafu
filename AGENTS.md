@@ -39,3 +39,5 @@ A breaking change is one that breaks a configuration file or a key binding. Whil
 ## Verifying Changes
 
 After editing, run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`.
+
+In a Linux container, when a change affects rendering or key input, also run `wafu` under Xvfb and check the change on the screen. Install the build dependencies listed in README.md first.
