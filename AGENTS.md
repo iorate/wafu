@@ -20,6 +20,7 @@ Within a file, what is more visible comes first.
 - Public types come before the main struct and its `impl`, and internal types and private functions after them. Private methods follow the flow, or the order of the variants of `Command`.
 - In `mod tests`, the tests come in the order of the methods they cover, and the helper functions come last.
 - Write a `///` doc comment only on a `pub` item.
+- Pass any name, path, or user-typed text that `View` shows on a single line through `hide_unprintable`, except in an input field.
 
 ## Tests
 
